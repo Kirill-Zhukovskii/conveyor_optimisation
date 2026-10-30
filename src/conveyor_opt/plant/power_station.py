@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+from collections import deque
+
+from conveyor_opt.domain.station_config import StationConfig
+from conveyor_opt.domain.workpiece import Workpiece
+from conveyor_opt.domain.workpiece_status import WorkpieceStatus
+
+
+QUEUE_WIDTH = 20
+QUEUE_HEIGHT = 40
+
+
+class PowerStation:
+    """Finite vertical queue and one automatically starting production machine."""
+
+    def __init__(self, config: StationConfig) -> None:
+        self.config = config
+        # 10 px workpieces with a small visual gap fit three items in 40 px.
+        self.capacity = min(config.buffer_capacity, 3)
+        self.queue: deque[Workpiece] = deque()
+        self.current: Workpiece | None = None
+        self.remaining_minutes = 0.0
+        self.completed: list[Workpiece] = []
+
+    def can_accept(self) -> bool:
+        return len(self.queue) < self.capacity
+
+    def accept(self, workpiece: Workpiece) -> bool:
+        if not self.can_accept():
+            return False
+        workpiece.status = WorkpieceStatus.WAITING
+        self.queue.append(workpiece)
+        return True
+
+    def start_if_possible(self) -> Workpiece | None:
+        if self.current is None and self.queue:
+            self.current = self.queue.popleft()
+            self.current.status = WorkpieceStatus.PROCESSING
+            self.remaining_minutes = self.config.processing_minutes(self.current.energy_wh)
+            return self.current
+        return None
+
+    def update(self, dt_minutes: float) -> Workpiece | None:
+        self.start_if_possible()
+        if self.current is None:
+            return None
+        self.remaining_minutes -= dt_minutes
+        if self.remaining_minutes > 1e-9:
+            return None
+        completed = self.current
+        completed.status = WorkpieceStatus.FINISHED
+        self.completed.append(completed)
+        self.current = None
+        self.remaining_minutes = 0.0
+        return completed
+
+    @property
+    def progress(self) -> float:
+        if self.current is None:
+            return 0.0
+        total = self.config.processing_minutes(self.current.energy_wh)
+        return max(0.0, min(1.0, 1.0 - self.remaining_minutes / total))
+
+    @property
+    def busy(self) -> bool:
+        return self.current is not None
+

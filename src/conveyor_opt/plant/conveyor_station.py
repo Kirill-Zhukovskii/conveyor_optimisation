@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+from conveyor_opt.control.routing_controller import RoutingController
+from conveyor_opt.domain.actuator_command import ActuatorCommand
+from conveyor_opt.domain.routing_mode import RoutingMode
+from conveyor_opt.domain.sensor_state import SensorState
+from conveyor_opt.domain.station_config import StationConfig
+from .controller_lights import ControllerLights
+from .conveyor import Conveyor
+from .power_station import PowerStation
+from .sorting_station import SortingStation
+from .transfer_direction import TransferDirection
+
+
+class ConveyorStation:
+    def __init__(self, config: StationConfig, is_last: bool = False) -> None:
+        self.config = config
+        self.is_last = is_last
+        self.conveyor = Conveyor()
+        self.sorter = SortingStation()
+        self.power_station = PowerStation(config)
+        self.controller = RoutingController(config.station_id, system_type=config.station_id,
+                                            mode=RoutingMode.BASELINE)
+        self.lights = ControllerLights()
+
+    def evaluate_controller(self, next_station: ConveyorStation | None) -> ActuatorCommand:
+        if self.sorter.is_busy:
+            command = ActuatorCommand(
+                conveyor_move=self.sorter.transfer.direction == TransferDirection.FORWARD,
+                piston_push=self.sorter.transfer.direction == TransferDirection.DOWN,
+            )
+            self._set_lights(next_station, command)
+            return command
+        if self.sorter.workpiece is None:
+            command = ActuatorCommand()
+            self._set_lights(next_station, command)
+            return command
+        state = SensorState(
+            station_id=self.config.station_id,
+            workpiece_type=self.sorter.workpiece.type_id,
+            system_full=not self.power_station.can_accept(),
+            next_system_full=next_station is None or not next_station.conveyor.can_accept(),
+            is_last_station=self.is_last,
+        )
+        command = self.controller.decide(state, assigned_station_id=None)
+        self._set_lights(next_station, command)
+        return command
+
+    def _set_lights(self, next_station: ConveyorStation | None, command: ActuatorCommand) -> None:
+        self.lights = ControllerLights(
+            sensor_active=self.sorter.sensor_active,
+            system_full=not self.power_station.can_accept(),
+            next_system_full=next_station is None or not next_station.conveyor.can_accept(),
+            conveyor_move=command.conveyor_move,
+            piston_push=command.piston_push,
+            production_busy=self.power_station.busy,
+        )
+
+    def apply_command(self, command: ActuatorCommand) -> None:
+        if command.piston_push:
+            self.sorter.begin_transfer(TransferDirection.DOWN)
+        elif command.conveyor_move:
+            self.sorter.begin_transfer(TransferDirection.FORWARD)
+

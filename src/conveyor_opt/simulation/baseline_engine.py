@@ -1,0 +1,121 @@
+from __future__ import annotations
+
+from copy import deepcopy
+
+from conveyor_opt.domain.station_config import StationConfig
+from conveyor_opt.domain.workpiece import Workpiece
+from conveyor_opt.plant.conveyor_station import ConveyorStation
+from conveyor_opt.plant.transfer_direction import TransferDirection
+from conveyor_opt.plant.backlog_storage import BacklogStorage
+from conveyor_opt.plant.finished_storage import FinishedStorage
+from .events import EventLogger
+from .power_meter import PowerMeter
+from .price_schedule import PriceSchedule
+
+
+class BaselinePhysicalEngine:
+    """Fixed-step physical conveyor line using only the baseline type controller."""
+
+    MAX_STEP_MINUTES = 0.05
+    FEED_INTERVAL_MINUTES = 12.0
+
+    def __init__(self, configs: list[StationConfig], workpieces: list[Workpiece],
+                 electricity_price_per_kwh: float = 0.20,
+                 price_schedule: PriceSchedule | None = None) -> None:
+        self._initial_configs = deepcopy(configs)
+        self._initial_workpieces = deepcopy(workpieces)
+        self._electricity_price_per_kwh = electricity_price_per_kwh
+        self._price_schedule = price_schedule
+        self.time = 0.0
+        self.stations = [ConveyorStation(c, index == len(configs) - 1)
+                         for index, c in enumerate(configs)]
+        self.backlog = BacklogStorage(deepcopy(workpieces))
+        self.finished = FinishedStorage()
+        self.events = EventLogger()
+        self.power_meter = PowerMeter(electricity_price_per_kwh, price_schedule)
+        # Let the first arrived workpiece remain visible before feeding begins.
+        self._feed_cooldown = 1.0
+
+    def reset(self) -> None:
+        self.__init__(self._initial_configs, self._initial_workpieces,
+                      self._electricity_price_per_kwh, self._price_schedule)
+
+    def step(self, dt_minutes: float) -> None:
+        remaining = dt_minutes
+        while remaining > 1e-9:
+            step = min(remaining, self.MAX_STEP_MINUTES)
+            self._fixed_step(step)
+            remaining -= step
+
+    def _fixed_step(self, dt: float) -> None:
+        self._feed_cooldown = max(0.0, self._feed_cooldown - dt)
+        first = self.stations[0]
+        if self._feed_cooldown <= 0 and self.backlog.peek() and first.conveyor.can_accept():
+            workpiece = self.backlog.release()
+            first.conveyor.add_workpiece(workpiece)
+            self.events.record(self.time, "backlog_release", workpiece.id, 1)
+            self._feed_cooldown = self.FEED_INTERVAL_MINUTES
+
+        # Belts move, and their leading pieces enter free sorting stations.
+        for station in self.stations:
+            station.conveyor.update(dt, exit_available=not station.sorter.sensor_active)
+            if not station.sorter.sensor_active:
+                workpiece = station.conveyor.remove_at_exit()
+                if workpiece is not None:
+                    station.sorter.receive(workpiece)
+                    self.events.record(self.time, "sorter_arrival", workpiece.id, station.config.station_id)
+
+        # Pure controller evaluation is separate from physical actuation.
+        for index, station in enumerate(self.stations):
+            next_station = self.stations[index + 1] if index + 1 < len(self.stations) else None
+            command = station.evaluate_controller(next_station)
+            station.apply_command(command)
+
+        # Complete animated piston/forward transfers.
+        for index, station in enumerate(self.stations):
+            transfer = station.sorter.update(dt)
+            if transfer is None:
+                continue
+            workpiece, direction = transfer
+            if direction == TransferDirection.DOWN:
+                if not station.power_station.accept(workpiece):
+                    raise RuntimeError("controller allowed transfer into a full power-station queue")
+                self.events.record(self.time + dt, "piston_transfer", workpiece.id, station.config.station_id)
+            else:
+                next_station = self.stations[index + 1]
+                if not next_station.conveyor.add_workpiece(workpiece):
+                    raise RuntimeError("controller allowed transfer into a blocked conveyor")
+                self.events.record(self.time + dt, "forward_transfer", workpiece.id, next_station.config.station_id)
+
+        for station in self.stations:
+            started = station.power_station.start_if_possible()
+            if started is not None:
+                self.events.record(self.time, "production_start", started.id,
+                                   station.config.station_id)
+
+        total_power_w = sum(
+            station.config.power_w
+            for station in self.stations
+            if station.power_station.busy
+        )
+        self.power_meter.record(self.time, dt, total_power_w)
+
+        for station in self.stations:
+            completed = station.power_station.update(dt)
+            if completed is not None:
+                self.finished.add(completed)
+                self.events.record(self.time + dt, "production_finish", completed.id,
+                                   station.config.station_id)
+
+        # Refresh input/output lights after physical state changes.
+        for index, station in enumerate(self.stations):
+            next_station = self.stations[index + 1] if index + 1 < len(self.stations) else None
+            station.evaluate_controller(next_station)
+        self.time += dt
+
+    def is_finished(self) -> bool:
+        return (
+            not self.backlog.workpieces
+            and len(self.finished.workpieces) == len(self._initial_workpieces)
+        )
+
