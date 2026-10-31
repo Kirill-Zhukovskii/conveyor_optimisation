@@ -1,7 +1,7 @@
 # Physical Conveyor Visualisation
 
-This first milestone is a baseline-only physical simulation. It intentionally
-contains no optimiser.
+This physical simulation supports baseline type routing and execution of a
+schedule produced by the CSV optimiser.
 
 The four stations are arranged as:
 
@@ -26,23 +26,32 @@ The baseline controller sends type 1 to station 1, type 2 to station 2, and so
 on. Green controller lights are true; dark red lights are false.
 
 All workpieces are visible in backlog when the simulation starts. The feeder
-releases one workpiece toward Conveyor 1 every twelve simulated minutes when the
-conveyor entrance is free. Change `FEED_INTERVAL_MINUTES` in
-`src/conveyor_opt/simulation/baseline_engine.py` to adjust this.
+uses each CSV `release_time` and the interval from `config.json`; blocking can
+delay the actual physical release.
 
 ## Run
 
+The default parameters are stored in `config.json`: electricity data and start
+time, power-station ratings and buffer capacities, number of workpieces, and
+the random seed used to reproduce a backlog. The delay between workpiece
+releases is set with `workpiece_release_interval_minutes`.
+
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe main.py --workpieces 20
+.\.venv\Scripts\python.exe generate_backlog.py
+.\.venv\Scripts\python.exe main.py
 ```
 
-Workpiece types are generated randomly. Add `--seed 123` when you want the same
-random backlog again:
+Backlog generation is separate from the application. `generate_backlog.py`
+reads the workpiece count, random seed, and release interval from `config.json`
+and writes `backlog.csv`. Override the count and seed when needed:
 
 ```powershell
-.\.venv\Scripts\python.exe main.py --workpieces 20 --seed 123
+.\.venv\Scripts\python.exe generate_backlog.py --workpieces 20 --seed 123
 ```
+
+Load another configuration with `--config path\to\config.json`. `main.py` reads
+the workpieces from `backlog.csv`; it does not generate or overwrite them.
 
 Electricity prices are loaded from the root `electricity_prices.csv`. Its
 `timestamp,c/kWh` values are extracted from `18/08/2026 00:00` by default and
@@ -50,13 +59,17 @@ converted to relative simulation minutes. The GUI plots whole-line power, the
 active electricity price, and accumulated cost. Closing it writes all readings
 to `power_log.csv`.
 
-When the application starts, the complete generated FIFO backlog is saved to
-`backlog.csv`. Use `--backlog-file` to select another output path.
+Use `main.py --backlog-file path\to\backlog.csv` to run another saved backlog,
+or `generate_backlog.py --output path\to\backlog.csv` to create one.
+
+Each backlog row supplies that individual workpiece's immutable `type_id` and
+`energy_wh`. To execute optimizer assignments and planned times, load both
+optimizer outputs:
 
 ```powershell
-.\.venv\Scripts\python.exe main.py --workpieces 20 `
-  --price-file electricity_prices.csv `
-  --start-time "18/08/2026 00:00"
+.\.venv\Scripts\python.exe main.py `
+  --backlog-file optimized_backlog.csv `
+  --schedule-file optimized_schedule.csv
 ```
 
 Controls:

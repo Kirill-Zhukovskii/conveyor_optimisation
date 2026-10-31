@@ -13,7 +13,12 @@ class RoutingController:
         self.mode = mode
 
     def decide(self, state: SensorState, assigned_station_id=None) -> ActuatorCommand:
-        belongs_here = state.workpiece_type == self.system_type or state.is_last_station
+        belongs_here = (
+            assigned_station_id == self.station_id
+            if assigned_station_id is not None
+            else state.workpiece_type == self.system_type
+        )
+        belongs_here = belongs_here or state.is_last_station
         if belongs_here:
             if not state.system_full:
                 return ActuatorCommand(piston_push=True)

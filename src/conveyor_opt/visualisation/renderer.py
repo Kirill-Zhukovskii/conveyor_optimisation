@@ -85,7 +85,10 @@ class ConveyorLineRenderer:
             q_y = queue.bottom - WORKPIECE_SIZE - q_index * (WORKPIECE_SIZE + 2)
             self.workpiece(surface, wp, queue.x + 5, q_y)
         if station.power_station.current:
-            self.workpiece(surface, station.power_station.current, power.centerx - 5, power.y + 18)
+            current = station.power_station.current
+            self.workpiece(surface, current, power.centerx - 5, power.y + 16)
+            self.text(surface, f"T{current.type_id} {current.energy_wh:g}Wh",
+                      power.x + 4, power.y + 30, self.small)
             pg.draw.rect(surface, (28, 35, 43), (power.x + 4, power.bottom - 8, 52, 4))
             pg.draw.rect(surface, TRUE_LIGHT,
                          (power.x + 4, power.bottom - 8,

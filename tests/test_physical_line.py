@@ -6,7 +6,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from conveyor_opt.backlog_csv import save_backlog_csv
+from conveyor_opt.backlog_csv import load_backlog_csv, save_backlog_csv
+from conveyor_opt.backlog_generator import generate_backlog
+from conveyor_opt.config_loader import load_config, resolve_config_path
 from conveyor_opt.demo import generate_line
 from conveyor_opt.domain.actuator_command import ActuatorCommand
 from conveyor_opt.domain.routing_mode import RoutingMode
@@ -16,11 +18,12 @@ from conveyor_opt.domain.workpiece import Workpiece
 from conveyor_opt.domain.electricity_price import ElectricityPrice
 from conveyor_opt.control.routing_controller import RoutingController
 from conveyor_opt.plant.conveyor import CONVEYOR_HEIGHT, CONVEYOR_WIDTH, WORKPIECE_GAP, WORKPIECE_SIZE, Conveyor
-from conveyor_opt.plant.power_station import QUEUE_HEIGHT, QUEUE_WIDTH
+from conveyor_opt.plant.power_station import PowerStation, QUEUE_HEIGHT, QUEUE_WIDTH
 from conveyor_opt.plant.sorting_station import SORTER_SIZE
 from conveyor_opt.simulation.baseline_engine import BaselinePhysicalEngine
 from conveyor_opt.simulation.power_meter import PowerMeter
 from conveyor_opt.simulation.price_schedule import PriceSchedule
+from conveyor_opt.schedule_csv import apply_optimized_schedule
 
 
 class PhysicalLineTests(unittest.TestCase):
@@ -166,7 +169,74 @@ class PhysicalLineTests(unittest.TestCase):
                 rows = list(csv.DictReader(handle))
         self.assertEqual([row["workpiece_id"] for row in rows], expected_ids)
         self.assertEqual([row["backlog_position"] for row in rows], ["1", "2", "3"])
+        self.assertEqual([row["release_time"] for row in rows], ["1.0", "13.0", "25.0"])
         self.assertTrue(all(row["status"] == "backlog" for row in rows))
+
+    def test_backlog_csv_round_trip(self):
+        original = generate_backlog(4, seed=99, release_interval_minutes=7.0)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "backlog.csv"
+            save_backlog_csv(original, output)
+            loaded = load_backlog_csv(output)
+        self.assertEqual(loaded, original)
+
+    def test_json_configuration_loads_line_parameters(self):
+        config_file = Path(__file__).resolve().parents[1] / "config.json"
+        config = load_config(config_file)
+        self.assertEqual(config.electricity_start, "18/08/2026 00:00")
+        self.assertEqual(config.number_of_workpieces, 50)
+        self.assertEqual(config.random_seed, 123)
+        self.assertEqual(config.workpiece_release_interval_minutes, 15.0)
+        self.assertEqual([station.power_w for station in config.power_stations],
+                         [50, 100, 150, 200])
+        self.assertEqual(resolve_config_path(config_file, config.electricity_price_file),
+                         config_file.parent / "electricity_prices.csv")
+
+    def test_configured_workpiece_release_interval_is_used(self):
+        engine = generate_line(3, seed=1, workpiece_release_interval_minutes=5.0)
+        self.assertEqual([wp.release_time for wp in engine.backlog.workpieces],
+                         [1.0, 6.0, 11.0])
+        self.assertEqual(engine.feed_interval_minutes, 5.0)
+
+    def test_same_type_can_have_different_energy_and_duration(self):
+        station = PowerStation(StationConfig(1, 100, 3))
+        first = Workpiece("low", 1, 100)
+        second = Workpiece("high", 1, 200)
+        station.accept(first)
+        station.start_if_possible()
+        self.assertEqual(station.remaining_minutes, 60)
+        station.update(60)
+        station.accept(second)
+        station.start_if_possible()
+        self.assertEqual(station.remaining_minutes, 120)
+
+    def test_optimized_schedule_preserves_type_energy_and_sets_destination(self):
+        workpiece = Workpiece("WP001", 1, 175, release_time=1)
+        with tempfile.TemporaryDirectory() as directory:
+            schedule = Path(directory) / "schedule.csv"
+            schedule.write_text(
+                "backlog_position,workpiece_id,type_id,energy_wh,planned_feed_time,"
+                "production_station,production_start\n"
+                "1,WP001,1,175,30,3,45\n",
+                encoding="utf-8",
+            )
+            result = apply_optimized_schedule([workpiece], schedule, {1, 2, 3, 4})
+        self.assertEqual(result[0].type_id, 1)
+        self.assertEqual(result[0].energy_wh, 175)
+        self.assertEqual(result[0].assigned_station_id, 3)
+        self.assertEqual(result[0].release_time, 30)
+        self.assertEqual(result[0].planned_start_time, 45)
+        command = RoutingController(3, 3).decide(
+            SensorState(3, 1, False, False, False), assigned_station_id=3
+        )
+        self.assertEqual(command, ActuatorCommand(piston_push=True))
+
+    def test_power_station_waits_for_planned_start(self):
+        station = PowerStation(StationConfig(1, 100, 3))
+        workpiece = Workpiece("planned", 1, 100, planned_start_time=45)
+        station.accept(workpiece)
+        self.assertIsNone(station.start_if_possible(current_time=44.9))
+        self.assertEqual(station.start_if_possible(current_time=45), workpiece)
 
 
 if __name__ == "__main__":

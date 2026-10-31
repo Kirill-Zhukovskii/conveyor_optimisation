@@ -18,14 +18,23 @@ class BaselinePhysicalEngine:
 
     MAX_STEP_MINUTES = 0.05
     FEED_INTERVAL_MINUTES = 12.0
+    INITIAL_FEED_DELAY_MINUTES = 1.0
 
     def __init__(self, configs: list[StationConfig], workpieces: list[Workpiece],
                  electricity_price_per_kwh: float = 0.20,
-                 price_schedule: PriceSchedule | None = None) -> None:
+                 price_schedule: PriceSchedule | None = None,
+                 feed_interval_minutes: float | None = None) -> None:
         self._initial_configs = deepcopy(configs)
         self._initial_workpieces = deepcopy(workpieces)
         self._electricity_price_per_kwh = electricity_price_per_kwh
         self._price_schedule = price_schedule
+        self.feed_interval_minutes = (
+            self.FEED_INTERVAL_MINUTES
+            if feed_interval_minutes is None
+            else feed_interval_minutes
+        )
+        if self.feed_interval_minutes <= 0:
+            raise ValueError("feed_interval_minutes must be positive")
         self.time = 0.0
         self.stations = [ConveyorStation(c, index == len(configs) - 1)
                          for index, c in enumerate(configs)]
@@ -33,12 +42,13 @@ class BaselinePhysicalEngine:
         self.finished = FinishedStorage()
         self.events = EventLogger()
         self.power_meter = PowerMeter(electricity_price_per_kwh, price_schedule)
-        # Let the first arrived workpiece remain visible before feeding begins.
-        self._feed_cooldown = 1.0
+        # Let the first workpiece remain visible before feeding begins.
+        self._feed_cooldown = self.INITIAL_FEED_DELAY_MINUTES
 
     def reset(self) -> None:
         self.__init__(self._initial_configs, self._initial_workpieces,
-                      self._electricity_price_per_kwh, self._price_schedule)
+                      self._electricity_price_per_kwh, self._price_schedule,
+                      self.feed_interval_minutes)
 
     def step(self, dt_minutes: float) -> None:
         remaining = dt_minutes
@@ -49,12 +59,6 @@ class BaselinePhysicalEngine:
 
     def _fixed_step(self, dt: float) -> None:
         self._feed_cooldown = max(0.0, self._feed_cooldown - dt)
-        first = self.stations[0]
-        if self._feed_cooldown <= 0 and self.backlog.peek() and first.conveyor.can_accept():
-            workpiece = self.backlog.release()
-            first.conveyor.add_workpiece(workpiece)
-            self.events.record(self.time, "backlog_release", workpiece.id, 1)
-            self._feed_cooldown = self.FEED_INTERVAL_MINUTES
 
         # Belts move, and their leading pieces enter free sorting stations.
         for station in self.stations:
@@ -64,6 +68,19 @@ class BaselinePhysicalEngine:
                 if workpiece is not None:
                     station.sorter.receive(workpiece)
                     self.events.record(self.time, "sorter_arrival", workpiece.id, station.config.station_id)
+
+        # Admit a new item at the interval boundary, after existing belt items move.
+        first = self.stations[0]
+        next_workpiece = self.backlog.peek()
+        step_end = self.time + dt
+        if (self._feed_cooldown <= 0
+                and next_workpiece is not None
+                and step_end + 1e-9 >= next_workpiece.release_time
+                and first.conveyor.can_accept()):
+            workpiece = self.backlog.release()
+            first.conveyor.add_workpiece(workpiece)
+            self.events.record(step_end, "backlog_release", workpiece.id, 1)
+            self._feed_cooldown = self.feed_interval_minutes
 
         # Pure controller evaluation is separate from physical actuation.
         for index, station in enumerate(self.stations):
@@ -88,7 +105,7 @@ class BaselinePhysicalEngine:
                 self.events.record(self.time + dt, "forward_transfer", workpiece.id, next_station.config.station_id)
 
         for station in self.stations:
-            started = station.power_station.start_if_possible()
+            started = station.power_station.start_if_possible(self.time)
             if started is not None:
                 self.events.record(self.time, "production_start", started.id,
                                    station.config.station_id)
@@ -101,7 +118,7 @@ class BaselinePhysicalEngine:
         self.power_meter.record(self.time, dt, total_power_w)
 
         for station in self.stations:
-            completed = station.power_station.update(dt)
+            completed = station.power_station.update(dt, self.time)
             if completed is not None:
                 self.finished.add(completed)
                 self.events.record(self.time + dt, "production_finish", completed.id,

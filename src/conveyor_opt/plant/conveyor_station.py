@@ -42,7 +42,9 @@ class ConveyorStation:
             next_system_full=next_station is None or not next_station.conveyor.can_accept(),
             is_last_station=self.is_last,
         )
-        command = self.controller.decide(state, assigned_station_id=None)
+        command = self.controller.decide(
+            state, assigned_station_id=self.sorter.workpiece.assigned_station_id
+        )
         self._set_lights(next_station, command)
         return command
 

@@ -33,16 +33,20 @@ class PowerStation:
         self.queue.append(workpiece)
         return True
 
-    def start_if_possible(self) -> Workpiece | None:
+    def start_if_possible(self, current_time: float | None = None) -> Workpiece | None:
         if self.current is None and self.queue:
+            planned_start = self.queue[0].planned_start_time
+            if (planned_start is not None and current_time is not None
+                    and current_time + 1e-9 < planned_start):
+                return None
             self.current = self.queue.popleft()
             self.current.status = WorkpieceStatus.PROCESSING
             self.remaining_minutes = self.config.processing_minutes(self.current.energy_wh)
             return self.current
         return None
 
-    def update(self, dt_minutes: float) -> Workpiece | None:
-        self.start_if_possible()
+    def update(self, dt_minutes: float, current_time: float | None = None) -> Workpiece | None:
+        self.start_if_possible(current_time)
         if self.current is None:
             return None
         self.remaining_minutes -= dt_minutes
