@@ -1,5 +1,6 @@
 from conveyor_opt.backlog_generator import generate_backlog
 from conveyor_opt.domain.station_config import StationConfig
+from conveyor_opt.domain.routing_mode import RoutingMode
 from conveyor_opt.domain.workpiece import Workpiece
 from conveyor_opt.simulation.baseline_engine import BaselinePhysicalEngine
 from conveyor_opt.simulation.price_schedule import PriceSchedule
@@ -32,10 +33,11 @@ def create_line(workpieces: list[Workpiece], stations: list[StationConfig],
                 electricity_price_per_kwh: float = 0.20,
                 price_schedule: PriceSchedule | None = None,
                 workpiece_release_interval_minutes: float = BaselinePhysicalEngine.FEED_INTERVAL_MINUTES,
+                routing_mode: RoutingMode = RoutingMode.BASELINE,
                 ) -> BaselinePhysicalEngine:
     """Create the physical line from an already generated backlog."""
     return BaselinePhysicalEngine(
         stations, workpieces, electricity_price_per_kwh, price_schedule,
-        workpiece_release_interval_minutes,
+        workpiece_release_interval_minutes, routing_mode,
     )
 

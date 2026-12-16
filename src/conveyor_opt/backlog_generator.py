@@ -8,7 +8,8 @@ from conveyor_opt.domain.workpiece import Workpiece
 from conveyor_opt.simulation.baseline_engine import BaselinePhysicalEngine
 
 
-ENERGY_BY_TYPE = {1: 100, 2: 200, 3: 150, 4: 250}
+WORKPIECE_TYPE = 1
+ENERGY_OPTIONS_WH = (100, 100, 100, 100)
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -21,13 +22,13 @@ def generate_backlog(number_of_workpieces: int, seed: int | None,
     generator = random.Random(seed)
     workpieces = []
     for index in range(1, number_of_workpieces + 1):
-        type_id = generator.randint(1, 4)
+        energy_wh = generator.choice(ENERGY_OPTIONS_WH)
         release_time = (
             BaselinePhysicalEngine.INITIAL_FEED_DELAY_MINUTES
             + (index - 1) * release_interval_minutes
         )
         workpieces.append(Workpiece(
-            f"WP{index:03d}", type_id, ENERGY_BY_TYPE[type_id],
+            f"WP{index:03d}", WORKPIECE_TYPE, energy_wh,
             release_time=release_time,
         ))
     return workpieces

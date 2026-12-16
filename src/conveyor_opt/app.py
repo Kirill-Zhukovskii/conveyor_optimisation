@@ -4,6 +4,7 @@ from pathlib import Path
 from conveyor_opt.backlog_csv import load_backlog_csv
 from conveyor_opt.config_loader import load_config, resolve_config_path
 from conveyor_opt.demo import create_line
+from conveyor_opt.domain.routing_mode import RoutingMode
 from conveyor_opt.schedule_csv import apply_optimized_schedule
 from conveyor_opt.simulation.price_schedule import PriceSchedule
 from conveyor_opt.visualisation.pygame_app import PygameApp
@@ -23,8 +24,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--backlog-file", type=Path,
                         default=PROJECT_ROOT / "backlog.csv",
                         help="CSV input path containing the initial backlog")
+    parser.add_argument(
+        "--mode", choices=[mode.value for mode in RoutingMode],
+        help="routing mode; defaults to optimized when --schedule-file is used",
+    )
     parser.add_argument("--schedule-file", type=Path,
-                        help="optional optimized schedule CSV to execute")
+                        help="optional separate optimized schedule CSV")
     args = parser.parse_args(argv)
     try:
         config = load_config(args.config)
@@ -33,10 +38,26 @@ def main(argv: list[str] | None = None) -> int:
         start_time = args.start_time or config.electricity_start
         price_schedule = PriceSchedule.from_csv(price_file, start_time)
         workpieces = load_backlog_csv(args.backlog_file)
-        if args.schedule_file is not None:
+        routing_mode = (
+            RoutingMode(args.mode)
+            if args.mode is not None
+            else (
+                RoutingMode.OPTIMIZED
+                if args.schedule_file is not None
+                else RoutingMode.BASELINE
+            )
+        )
+        if routing_mode == RoutingMode.BASELINE and args.schedule_file is not None:
+            raise ValueError(
+                "--schedule-file cannot be combined with --mode baseline"
+            )
+        if routing_mode == RoutingMode.OPTIMIZED:
+            # The new optimized backlog contains its own schedule. A separate
+            # file remains supported for older optimizer output.
+            schedule_file = args.schedule_file or args.backlog_file
             workpieces = apply_optimized_schedule(
                 workpieces,
-                args.schedule_file,
+                schedule_file,
                 {station.station_id for station in config.power_stations},
             )
         engine = create_line(
@@ -46,6 +67,7 @@ def main(argv: list[str] | None = None) -> int:
             workpiece_release_interval_minutes=(
                 config.workpiece_release_interval_minutes
             ),
+            routing_mode=routing_mode,
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))

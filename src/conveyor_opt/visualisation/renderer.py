@@ -30,7 +30,8 @@ class ConveyorLineRenderer:
 
     def draw(self, surface, engine, paused: bool, speed: float) -> None:
         surface.fill(BACKGROUND)
-        self.text(surface, "Baseline conveyor controller", 18, 14, self.title)
+        mode_name = engine.routing_mode.value.capitalize()
+        self.text(surface, f"{mode_name} conveyor controller", 18, 14, self.title)
         self.text(surface, f"Time {engine.time:7.1f} min   Speed {speed:g}x   "
                            f"{'PAUSED' if paused else 'RUNNING'}", 18, 44, self.font)
         meter = engine.power_meter
@@ -75,7 +76,8 @@ class ConveyorLineRenderer:
         pg.draw.rect(surface, QUEUE, queue); pg.draw.rect(surface, EDGE, queue, 1)
         pg.draw.rect(surface, (40, 112, 91) if station.power_station.busy else (58, 68, 80), power)
         pg.draw.rect(surface, EDGE, power, 1)
-        self.text(surface, f"STATION {station.config.station_id}", x, y - 17, self.small)
+        self.text(surface, f"S{station.config.station_id} / TYPE {station.config.system_type}",
+                  x, y - 17, self.small)
         self.text(surface, f"{station.config.power_w:.0f} W", power.x + 15, power.y + 5, self.small)
 
         for item in station.conveyor.items:
@@ -136,7 +138,7 @@ class ConveyorLineRenderer:
     def draw_legend(self, surface) -> None:
         y = 420
         self.text(surface, "Workpieces", 18, y, self.font)
-        for type_id in range(1, 5):
+        for type_id in (1,):
             x = 120 + (type_id - 1) * 82
             self.pg.draw.rect(surface, TYPE_COLOURS[type_id], (x, y, 10, 10))
             self.text(surface, f"type {type_id}", x + 14, y - 2, self.small)

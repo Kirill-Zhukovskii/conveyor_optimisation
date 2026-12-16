@@ -22,6 +22,7 @@ def load_config(path: str | Path) -> SimulationConfig:
                 station_id=int(row["station_id"]),
                 power_w=float(row["power_w"]),
                 buffer_capacity=int(row["buffer_capacity"]),
+                system_type=int(row.get("system_type", 1)),
             )
             for row in station_rows
         ]
@@ -62,4 +63,6 @@ def _validate_config(config: SimulationConfig) -> None:
         raise ValueError("power-station power_w must be positive")
     if any(station.buffer_capacity < 1 for station in config.power_stations):
         raise ValueError("power-station buffer_capacity must be at least 1")
+    if any(station.system_type < 1 for station in config.power_stations):
+        raise ValueError("power-station system_type must be positive")
 

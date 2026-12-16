@@ -3,6 +3,7 @@ from __future__ import annotations
 from copy import deepcopy
 
 from conveyor_opt.domain.station_config import StationConfig
+from conveyor_opt.domain.routing_mode import RoutingMode
 from conveyor_opt.domain.workpiece import Workpiece
 from conveyor_opt.plant.conveyor_station import ConveyorStation
 from conveyor_opt.plant.transfer_direction import TransferDirection
@@ -23,11 +24,33 @@ class BaselinePhysicalEngine:
     def __init__(self, configs: list[StationConfig], workpieces: list[Workpiece],
                  electricity_price_per_kwh: float = 0.20,
                  price_schedule: PriceSchedule | None = None,
-                 feed_interval_minutes: float | None = None) -> None:
+                 feed_interval_minutes: float | None = None,
+                 routing_mode: RoutingMode = RoutingMode.BASELINE) -> None:
+        if routing_mode == RoutingMode.OPTIMIZED:
+            missing = [
+                workpiece.id for workpiece in workpieces
+                if workpiece.assigned_station_id is None
+            ]
+            if missing:
+                raise ValueError(
+                    "optimized mode requires a station assignment for every "
+                    f"workpiece; missing: {', '.join(missing[:5])}"
+                )
+            station_ids = {config.station_id for config in configs}
+            unknown = [
+                workpiece.id for workpiece in workpieces
+                if workpiece.assigned_station_id not in station_ids
+            ]
+            if unknown:
+                raise ValueError(
+                    "optimized mode contains unknown station assignments for: "
+                    + ", ".join(unknown[:5])
+                )
         self._initial_configs = deepcopy(configs)
         self._initial_workpieces = deepcopy(workpieces)
         self._electricity_price_per_kwh = electricity_price_per_kwh
         self._price_schedule = price_schedule
+        self.routing_mode = routing_mode
         self.feed_interval_minutes = (
             self.FEED_INTERVAL_MINUTES
             if feed_interval_minutes is None
@@ -36,7 +59,9 @@ class BaselinePhysicalEngine:
         if self.feed_interval_minutes <= 0:
             raise ValueError("feed_interval_minutes must be positive")
         self.time = 0.0
-        self.stations = [ConveyorStation(c, index == len(configs) - 1)
+        self.stations = [ConveyorStation(
+                            c, index == len(configs) - 1, routing_mode
+                         )
                          for index, c in enumerate(configs)]
         self.backlog = BacklogStorage(deepcopy(workpieces))
         self.finished = FinishedStorage()
@@ -48,7 +73,7 @@ class BaselinePhysicalEngine:
     def reset(self) -> None:
         self.__init__(self._initial_configs, self._initial_workpieces,
                       self._electricity_price_per_kwh, self._price_schedule,
-                      self.feed_interval_minutes)
+                      self.feed_interval_minutes, self.routing_mode)
 
     def step(self, dt_minutes: float) -> None:
         remaining = dt_minutes

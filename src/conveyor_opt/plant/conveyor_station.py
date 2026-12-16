@@ -13,14 +13,18 @@ from .transfer_direction import TransferDirection
 
 
 class ConveyorStation:
-    def __init__(self, config: StationConfig, is_last: bool = False) -> None:
+    def __init__(self, config: StationConfig, is_last: bool = False,
+                 routing_mode: RoutingMode = RoutingMode.BASELINE) -> None:
         self.config = config
         self.is_last = is_last
         self.conveyor = Conveyor()
         self.sorter = SortingStation()
         self.power_station = PowerStation(config)
-        self.controller = RoutingController(config.station_id, system_type=config.station_id,
-                                            mode=RoutingMode.BASELINE)
+        self.controller = RoutingController(
+            config.station_id,
+            system_type=config.system_type,
+            mode=routing_mode,
+        )
         self.lights = ControllerLights()
 
     def evaluate_controller(self, next_station: ConveyorStation | None) -> ActuatorCommand:

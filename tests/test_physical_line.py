@@ -40,6 +40,29 @@ class PhysicalLineTests(unittest.TestCase):
         self.assertEqual(local, ActuatorCommand(piston_push=True))
         self.assertEqual(onward, ActuatorCommand(conveyor_move=True))
 
+    def test_optimized_controller_routes_only_to_assigned_station(self):
+        first = RoutingController(1, 1, RoutingMode.OPTIMIZED)
+        assigned = RoutingController(2, 1, RoutingMode.OPTIMIZED)
+        state = SensorState(1, 1, False, False, False)
+        self.assertEqual(
+            first.decide(state, assigned_station_id=2),
+            ActuatorCommand(conveyor_move=True),
+        )
+        self.assertEqual(
+            assigned.decide(
+                SensorState(2, 1, False, False, False),
+                assigned_station_id=2,
+            ),
+            ActuatorCommand(piston_push=True),
+        )
+
+    def test_optimized_controller_waits_instead_of_using_wrong_station(self):
+        controller = RoutingController(1, 1, RoutingMode.OPTIMIZED)
+        command = controller.decide(
+            SensorState(1, 1, False, True, False), assigned_station_id=2
+        )
+        self.assertEqual(command, ActuatorCommand())
+
     def test_controller_uses_local_system_when_downstream_is_blocked(self):
         controller = RoutingController(2, 2)
         self.assertEqual(
@@ -75,7 +98,7 @@ class PhysicalLineTests(unittest.TestCase):
         self.assertGreaterEqual(positions[0] - positions[1], WORKPIECE_SIZE + WORKPIECE_GAP)
 
     def test_all_types_reach_their_station(self):
-        configs = [StationConfig(i, 600, 3) for i in range(1, 5)]
+        configs = [StationConfig(i, 600, 3, system_type=i) for i in range(1, 5)]
         workpieces = [Workpiece(f"w{i}", i, 10) for i in range(1, 5)]
         engine = BaselinePhysicalEngine(configs, workpieces)
         for _ in range(4000):
@@ -109,7 +132,12 @@ class PhysicalLineTests(unittest.TestCase):
             [wp.type_id for wp in first.backlog.workpieces],
             [wp.type_id for wp in second.backlog.workpieces],
         )
-        self.assertTrue(all(wp.type_id in range(1, 5) for wp in first.backlog.workpieces))
+        self.assertTrue(all(wp.type_id == 1 for wp in first.backlog.workpieces))
+        self.assertEqual(
+            [wp.energy_wh for wp in first.backlog.workpieces],
+            [wp.energy_wh for wp in second.backlog.workpieces],
+        )
+        self.assertGreater(len({wp.energy_wh for wp in first.backlog.workpieces}), 1)
 
     def test_generate_line_rejects_empty_line(self):
         with self.assertRaises(ValueError):
@@ -189,6 +217,8 @@ class PhysicalLineTests(unittest.TestCase):
         self.assertEqual(config.workpiece_release_interval_minutes, 15.0)
         self.assertEqual([station.power_w for station in config.power_stations],
                          [50, 100, 150, 200])
+        self.assertEqual([station.system_type for station in config.power_stations],
+                         [1, 1, 1, 1])
         self.assertEqual(resolve_config_path(config_file, config.electricity_price_file),
                          config_file.parent / "electricity_prices.csv")
 
@@ -226,10 +256,37 @@ class PhysicalLineTests(unittest.TestCase):
         self.assertEqual(result[0].assigned_station_id, 3)
         self.assertEqual(result[0].release_time, 30)
         self.assertEqual(result[0].planned_start_time, 45)
-        command = RoutingController(3, 3).decide(
+        command = RoutingController(3, 3, RoutingMode.OPTIMIZED).decide(
             SensorState(3, 1, False, False, False), assigned_station_id=3
         )
         self.assertEqual(command, ActuatorCommand(piston_push=True))
+
+    def test_optimized_engine_executes_station_assignments(self):
+        configs = [
+            StationConfig(1, 600, 3, system_type=1),
+            StationConfig(2, 600, 3, system_type=1),
+        ]
+        workpieces = [
+            Workpiece("to-two", 1, 10, release_time=1, assigned_station_id=2),
+            Workpiece("to-one", 1, 10, release_time=2, assigned_station_id=1),
+        ]
+        engine = BaselinePhysicalEngine(
+            configs, workpieces, feed_interval_minutes=1,
+            routing_mode=RoutingMode.OPTIMIZED,
+        )
+        for _ in range(3000):
+            engine.step(0.05)
+            if engine.is_finished():
+                break
+        self.assertTrue(engine.is_finished())
+        self.assertEqual(
+            [workpiece.id for workpiece in engine.stations[0].power_station.completed],
+            ["to-one"],
+        )
+        self.assertEqual(
+            [workpiece.id for workpiece in engine.stations[1].power_station.completed],
+            ["to-two"],
+        )
 
     def test_power_station_waits_for_planned_start(self):
         station = PowerStation(StationConfig(1, 100, 3))
@@ -237,6 +294,30 @@ class PhysicalLineTests(unittest.TestCase):
         station.accept(workpiece)
         self.assertIsNone(station.start_if_possible(current_time=44.9))
         self.assertEqual(station.start_if_possible(current_time=45), workpiece)
+
+    def test_type_one_workpieces_fill_first_station_then_overflow(self):
+        configs = [
+            StationConfig(1, 1, 1, system_type=1),
+            StationConfig(2, 1, 1, system_type=1),
+        ]
+        workpieces = [
+            Workpiece(f"w{index}", 1, 100, release_time=float(index))
+            for index in range(1, 4)
+        ]
+        engine = BaselinePhysicalEngine(configs, workpieces, feed_interval_minutes=1)
+        engine.step(30)
+        first, second = engine.stations
+        self.assertIsNotNone(first.power_station.current)
+        self.assertEqual(len(first.power_station.queue), 1)
+        self.assertIsNotNone(second.power_station.current)
+        self.assertTrue(all(
+            workpiece.type_id == 1
+            for workpiece in [
+                first.power_station.current,
+                *first.power_station.queue,
+                second.power_station.current,
+            ]
+        ))
 
 
 if __name__ == "__main__":
