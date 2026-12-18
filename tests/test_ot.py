@@ -16,7 +16,9 @@ from conveyor_opt.visualisation.renderer import ConveyorLineRenderer, UNASSIGNED
 
 
 def scenario(count=4):
-    line = generate_line(count, workpiece_release_interval_minutes=15)
+    # Keep the bid timing in these scenarios independent of demo settings.
+    stations = [StationConfig(i, power) for i, power in enumerate((100, 300, 200, 500, 400), 1)]
+    line = generate_line(count, station_configs=stations, workpiece_release_interval_minutes=15)
     line.step(7)
     line.toggle_station_pause(0)
     return line

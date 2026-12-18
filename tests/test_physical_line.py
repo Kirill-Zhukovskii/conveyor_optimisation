@@ -64,6 +64,21 @@ class PhysicalLineTests(unittest.TestCase):
         )
         self.assertEqual(command, ActuatorCommand())
 
+    def test_explicit_destinations_use_the_same_routing_in_both_modes(self):
+        cases = [
+            # Destination, local full, downstream blocked, expected command.
+            (2, False, False, ActuatorCommand(conveyor_move=True)),
+            (2, False, True, ActuatorCommand()),
+            (1, False, False, ActuatorCommand(piston_push=True)),
+            (1, True, False, ActuatorCommand()),
+        ]
+        for mode in (RoutingMode.BASELINE, RoutingMode.OPTIMIZED):
+            controller = RoutingController(1, 1, mode)
+            for destination, full, blocked, expected in cases:
+                with self.subTest(mode=mode, destination=destination, full=full, blocked=blocked):
+                    state = SensorState(1, 1, full, blocked, False)
+                    self.assertEqual(controller.decide(state, destination), expected)
+
     def test_controller_uses_local_system_when_downstream_is_blocked(self):
         controller = RoutingController(2, 2)
         self.assertEqual(
@@ -216,9 +231,11 @@ class PhysicalLineTests(unittest.TestCase):
         self.assertEqual(config.number_of_workpieces, 75)
         self.assertEqual(config.ot_tolerance_percent, 10)
         self.assertEqual(config.random_seed, 123)
-        self.assertEqual(config.workpiece_release_interval_minutes, 15.0)
+        settings = json.loads(config_file.read_text(encoding="utf-8"))
+        self.assertEqual(config.workpiece_release_interval_minutes,
+                         settings["workpiece_release_interval_minutes"])
         self.assertEqual([station.power_w for station in config.power_stations],
-                         [100, 300, 200, 500, 400])
+                         [station["power_w"] for station in settings["power_stations"]])
         self.assertEqual([station.system_type for station in config.power_stations],
                          [1, 1, 1, 1, 1])
         self.assertEqual(resolve_config_path(config_file, config.electricity_price_file),
@@ -235,7 +252,8 @@ class PhysicalLineTests(unittest.TestCase):
             self.assertEqual(first, load_config(path).power_stations)
         self.assertEqual([s.station_id for s in first], [1, 2, 3, 4, 5])
         self.assertNotEqual(first, load_config(source).power_stations)
-        self.assertCountEqual([s.power_w for s in first], [100, 200, 300, 400, 500])
+        self.assertCountEqual([s.power_w for s in first],
+                              [row["power_w"] for row in data["power_stations"]])
 
     def test_configured_workpiece_release_interval_is_used(self):
         engine = generate_line(3, seed=1, workpiece_release_interval_minutes=5.0)

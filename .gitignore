@@ -6,4 +6,4 @@ __pycache__/
 *.json
 !/config.json
 !/data/demo_prices.csv
-
+EAE_solution/

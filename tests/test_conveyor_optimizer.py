@@ -25,7 +25,8 @@ class ConveyorOptimizerTests(unittest.TestCase):
                 ROOT / "config.json", None, ROOT / "backlog.csv", 15, 24
             )
         )
-        self.assertEqual([s["power"] for s in stations], [100, 300, 200, 500, 400])
+        self.assertEqual([s["power"] for s in stations],
+                         [s.power_w for s in config.power_stations])
         self.assertEqual({station["type"] for station in stations}, {1})
         self.assertEqual(len(workpieces), config.number_of_workpieces)
         self.assertEqual({workpiece.type_id for workpiece in workpieces}, {1})
