@@ -1,2 +1,3 @@
 pygame>=2.5
 ortools>=9.10
+asyncua>=1.1.8,<2

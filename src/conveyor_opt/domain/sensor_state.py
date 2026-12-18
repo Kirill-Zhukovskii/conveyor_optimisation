@@ -8,4 +8,6 @@ class SensorState:
     system_full: bool
     next_system_full: bool
     is_last_station: bool
+    workpiece_id: str | None = None
+    transfer_busy: bool = False
 

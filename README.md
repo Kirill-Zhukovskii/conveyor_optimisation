@@ -3,15 +3,15 @@
 The default simulation runs 75 Type 1 workpieces of 100 Wh through five conveyors.
 Each sorter feeds a three-place FIFO buffer and a production station.
 The supplied backlog makes a new piece available every four minutes. The
-feeder also enforces the minimum spacing in `config.json`, currently 15 minutes.
+feeder also enforces the minimum spacing in `config.json`, currently 10 minutes.
 
 | Station | Power | Processing time per piece | Color |
 |---|---:|---:|---|
 | 1 | 100 W | 60 min | Blue |
-| 2 | 300 W | 20 min | Orange |
+| 2 | 150 W | 40 min | Orange |
 | 3 | 200 W | 30 min | Purple |
-| 4 | 500 W | 12 min | Red |
-| 5 | 400 W | 15 min | Turquoise |
+| 4 | 400 W | 15 min | Red |
+| 5 | 300 W | 20 min | Turquoise |
 
 The default `station_power_seed` in `config.json` is `null`, which keeps the
 listed order. Set it to an integer to shuffle the five ratings reproducibly.
@@ -27,17 +27,31 @@ From the project directory in PowerShell, with the virtual environment installed
 .\.venv\Scripts\python.exe main.py
 ```
 
-The baseline controller sends each piece to the first matching station with
-space. When a queue fills, later pieces continue downstream. The same
-`RoutingController.decide` method handles all modes. A fixed destination
-from IT or OT takes priority over type routing. A piece at a full assigned
-station waits.
+The startup menu lets you select the original backlog, the optimized backlog,
+or a custom CSV by browsing or dropping the file. The simulator detects the
+assignment columns automatically. Choose a controller and click **Start simulation**.
+Press **Esc** during a run to return to the menu. Closing the window exits.
+
+- **Built-in Python** runs the existing routing controller at adjustable speed.
+  The baseline sends each piece to the first matching station with space.
+  The same `RoutingController.decide` method honors IT and OT assignments.
+- **Real-time OPC UA** runs one simulation second per wall-clock second.
+  Python hosts the server at `opc.tcp://127.0.0.1:4840/conveyor/`.
+  The sorter holds the piece until an external client sends a command.
+  Read the [OPC UA connection guide](OPC_UA.md) for node names, types and a test.
+
+To skip the menu, pass `--controller builtin` or `--controller opcua`.
+Existing commands with `--mode`, `--schedule-file` or `--backlog-file` also
+launch directly. To use a different local port, pass
+`--endpoint opc.tcp://127.0.0.1:4841/conveyor/` to `main.py`.
 
 Workpiece colors follow the current destination. Unassigned pieces are gray until a sorter
 commits to a station or an agent assigns one. An OT reassignment changes the
 color immediately. The workpiece keeps its original type throughout.
 
 ## Try a malfunction
+
+Use **backlog.csv** and **Built-in Python** for this walkthrough.
 
 1. Leave **OT level** checked. Wait until Station 1 starts WP001.
 2. Click **Pause station** on Station 1. Its processing and power use stop.
@@ -52,8 +66,8 @@ color immediately. The workpiece keeps its original type throughout.
    awards and restores the original backlog while preserving the checkbox.
 
 **Pause line** freezes the whole simulation without creating a delay.
-Space pauses or continues the line, N advances one step while paused,
-R resets, and + or - changes speed. Closing the window writes the power
+Space pauses or continues the line and R resets. In built-in mode,
+N advances one step while paused and + or - changes speed. Exiting a run writes the power
 readings to `power_log.csv`.
 
 ### How bids work

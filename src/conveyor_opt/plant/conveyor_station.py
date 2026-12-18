@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from conveyor_opt.control.routing_controller import RoutingController
+from conveyor_opt.control.controller import Controller
 from conveyor_opt.domain.actuator_command import ActuatorCommand
-from conveyor_opt.domain.routing_mode import RoutingMode
 from conveyor_opt.domain.sensor_state import SensorState
 from conveyor_opt.domain.station_config import StationConfig
 from .controller_lights import ControllerLights
@@ -13,19 +12,27 @@ from .transfer_direction import TransferDirection
 
 
 class ConveyorStation:
-    def __init__(self, config: StationConfig, is_last: bool = False,
-                 routing_mode: RoutingMode = RoutingMode.BASELINE) -> None:
+    def __init__(self, config: StationConfig, controller: Controller,
+                 is_last: bool = False) -> None:
         self.config = config
         self.is_last = is_last
         self.conveyor = Conveyor()
         self.sorter = SortingStation()
         self.power_station = PowerStation(config)
-        self.controller = RoutingController(
-            config.station_id,
-            system_type=config.system_type,
-            mode=routing_mode,
-        )
+        self.controller = controller
         self.lights = ControllerLights()
+
+    def sensors(self, next_station: ConveyorStation | None) -> SensorState:
+        piece = self.sorter.workpiece
+        return SensorState(
+            station_id=self.config.station_id,
+            workpiece_type=piece.type_id if piece else 0,
+            system_full=not self.power_station.can_accept(),
+            next_system_full=next_station is None or not next_station.conveyor.can_accept(),
+            is_last_station=self.is_last,
+            workpiece_id=piece.id if piece else None,
+            transfer_busy=self.sorter.is_busy,
+        )
 
     def evaluate_controller(self, next_station: ConveyorStation | None) -> ActuatorCommand:
         if self.sorter.is_busy:
@@ -39,15 +46,8 @@ class ConveyorStation:
             command = ActuatorCommand()
             self._set_lights(next_station, command)
             return command
-        state = SensorState(
-            station_id=self.config.station_id,
-            workpiece_type=self.sorter.workpiece.type_id,
-            system_full=not self.power_station.can_accept(),
-            next_system_full=next_station is None or not next_station.conveyor.can_accept(),
-            is_last_station=self.is_last,
-        )
         command = self.controller.decide(
-            state, assigned_station_id=self.sorter.workpiece.destination
+            self.sensors(next_station), assigned_station_id=self.sorter.workpiece.destination
         )
         self._set_lights(next_station, command)
         return command

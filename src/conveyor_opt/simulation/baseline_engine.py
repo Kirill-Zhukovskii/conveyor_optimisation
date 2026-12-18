@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
+from conveyor_opt.control import ControllerFactory, RoutingController
 from conveyor_opt.domain.station_config import StationConfig
 from conveyor_opt.domain.routing_mode import RoutingMode
 from conveyor_opt.domain.workpiece import Workpiece
@@ -28,7 +29,9 @@ class BaselinePhysicalEngine:
                  feed_interval_minutes: float | None = None,
                  routing_mode: RoutingMode = RoutingMode.BASELINE,
                  ot_tolerance_percent: float = 10.0,
-                 ot_enabled: bool = True) -> None:
+                 ot_enabled: bool = True,
+                 controller_factory: ControllerFactory | None = None) -> None:
+        self.controller_factory = controller_factory
         self.ot_tolerance_percent = ot_tolerance_percent
         self.ot_enabled = ot_enabled
         self.negotiations: list[Negotiation] = []
@@ -66,10 +69,11 @@ class BaselinePhysicalEngine:
         if self.feed_interval_minutes <= 0:
             raise ValueError("feed_interval_minutes must be positive")
         self.time = 0.0
-        self.stations = [ConveyorStation(
-                            c, index == len(configs) - 1, routing_mode
-                         )
-                         for index, c in enumerate(configs)]
+        self.stations = []
+        for index, config in enumerate(configs):
+            controller = (controller_factory(config) if controller_factory is not None
+                          else RoutingController(config.station_id, config.system_type, routing_mode))
+            self.stations.append(ConveyorStation(config, controller, index == len(configs) - 1))
         self.backlog = BacklogStorage(deepcopy(workpieces))
         self.finished = FinishedStorage()
         self.events = EventLogger()
@@ -81,7 +85,7 @@ class BaselinePhysicalEngine:
         self.__init__(self._initial_configs, self._initial_workpieces,
                       self._electricity_price_per_kwh, self._price_schedule,
                       self.feed_interval_minutes, self.routing_mode,
-                      self.ot_tolerance_percent, self.ot_enabled)
+                      self.ot_tolerance_percent, self.ot_enabled, self.controller_factory)
 
     @property
     def feed_ready_in(self) -> float:

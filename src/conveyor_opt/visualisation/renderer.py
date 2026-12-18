@@ -23,8 +23,9 @@ class ConveyorLineRenderer:
     FIRST_X = 130
     PITCH = CONVEYOR_WIDTH + SORTER_SIZE
 
-    def __init__(self, pg, station_count=5) -> None:
+    def __init__(self, pg, station_count=5, endpoint=None) -> None:
         self.pg = pg
+        self.endpoint = endpoint
         # Keep the physical dimensions and leave room for the finished bin.
         self.chart_x = max(780, self.FIRST_X + station_count * self.PITCH + 158)
         self.size = (self.chart_x + 340, 460)
@@ -99,7 +100,11 @@ class ConveyorLineRenderer:
         surface.fill(BACKGROUND)
         mode_name = engine.routing_mode.value.capitalize()
         self.text(surface, f"{mode_name} conveyor controller", 18, 14, self.title)
-        self.text(surface, f"Time {engine.time:7.1f} min   Speed {speed:g}x   "
+        clock = f"{engine.time:7.1f} min"
+        if self.endpoint:
+            hours, remainder = divmod(int(engine.time * 60), 3600)
+            clock = f"{hours:02}:{remainder // 60:02}:{remainder % 60:02}"
+        self.text(surface, f"Time {clock}   Speed {speed:g}x   "
                            f"{'PAUSED' if paused or engine.awaiting_review else 'RUNNING'}", 18, 44, self.font)
         meter = engine.power_meter
         displayed_price = meter.price_per_kwh * meter.price_schedule.display_multiplier
@@ -108,8 +113,13 @@ class ConveyorLineRenderer:
         self.text(surface, f"Price {displayed_price:.3f} {meter.price_schedule.display_unit}",
                   435, 48, self.small)
         self.text(surface, f"Cost {meter.electricity_cost:.5f}", 435, 62, self.small)
-        self.text(surface, "SPACE pause/resume   N step   R reset   +/- speed", 18, 66,
-                  self.small, MUTED)
+        controls = "SPACE pause/resume   R reset   ESC exit run"
+        if self.endpoint:
+            self.text(surface, f"OPC UA   {self.endpoint}   REAL TIME", 18, 82,
+                      self.small, TRUE_LIGHT)
+        else:
+            controls += "   N step   +/- speed"
+        self.text(surface, controls, 18, 66, self.small, MUTED)
         self.draw_backlog(surface, engine)
         for index, station in enumerate(engine.stations):
             self.draw_station(surface, index, station)
@@ -167,6 +177,9 @@ class ConveyorLineRenderer:
         else:
             self.text(surface, "IDLE", power.x + 18, power.y + 25, self.small, MUTED)
         self.draw_lights(surface, x, 265, station)
+        if self.endpoint and station.controller.request_id:
+            self.text(surface, f"Request {station.controller.request_id}", x, 384, self.small,
+                      (255, 193, 74))
 
     def draw_sorter_workpiece(self, surface, station, sorter) -> None:
         if station.sorter.workpiece is None:
@@ -238,7 +251,12 @@ class ConveyorLineRenderer:
         price_rect = self.pg.Rect(panel.x + 42, panel.y + 190, 265, 70)
         cost_rect = self.pg.Rect(panel.x + 42, panel.y + 300, 265, 70)
         max_power = max(1.0, sum(station.config.power_w for station in engine.stations))
-        readings = engine.power_meter.readings
+        # A full real-time run has hundreds of thousands of samples. Bound
+        # both axis calculations and drawing by the graph's pixel width.
+        history = engine.power_meter.readings
+        readings = history[::max(1, len(history) // power_rect.width)]
+        if readings and readings[-1] is not history[-1]:
+            readings.append(history[-1])
         self._draw_chart_frame(surface, power_rect, "Power (W)", f"{max_power:.0f}")
         self._draw_series(
             surface, power_rect, readings,
@@ -295,13 +313,8 @@ class ConveyorLineRenderer:
                      colour, current_time, minimum=0.0) -> None:
         if not readings or current_time <= 0:
             return
-        # At most one point per horizontal pixel keeps long simulations fast.
-        stride = max(1, len(readings) // rect.width)
-        sampled = readings[::stride]
-        if sampled[-1] is not readings[-1]:
-            sampled.append(readings[-1])
         points = []
-        for reading in sampled:
+        for reading in readings:
             x_ratio = reading.time_minute / current_time
             value_range = maximum - minimum
             y_ratio = min(1.0, max(0.0, (value_getter(reading) - minimum) / value_range))
