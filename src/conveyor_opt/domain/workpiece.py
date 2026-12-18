@@ -13,4 +13,9 @@ class Workpiece:
     status: WorkpieceStatus = WorkpieceStatus.BACKLOG
     assigned_station_id: int | None = None
     planned_start_time: float | None = None
+    ot_station_id: int | None = None
+
+    @property
+    def destination(self) -> int | None:
+        return self.ot_station_id if self.ot_station_id is not None else self.assigned_station_id
 

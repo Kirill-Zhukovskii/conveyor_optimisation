@@ -47,7 +47,7 @@ class ConveyorStation:
             is_last_station=self.is_last,
         )
         command = self.controller.decide(
-            state, assigned_station_id=self.sorter.workpiece.assigned_station_id
+            state, assigned_station_id=self.sorter.workpiece.destination
         )
         self._set_lights(next_station, command)
         return command
@@ -59,12 +59,16 @@ class ConveyorStation:
             next_system_full=next_station is None or not next_station.conveyor.can_accept(),
             conveyor_move=command.conveyor_move,
             piston_push=command.piston_push,
-            production_busy=self.power_station.busy,
+            production_busy=self.power_station.producing,
         )
 
     def apply_command(self, command: ActuatorCommand) -> None:
         if command.piston_push:
-            self.sorter.begin_transfer(TransferDirection.DOWN)
+            # Baseline routing commits to a station only when the push starts.
+            if self.sorter.begin_transfer(TransferDirection.DOWN):
+                piece = self.sorter.workpiece
+                if piece.destination is None:
+                    piece.assigned_station_id = self.config.station_id
         elif command.conveyor_move:
             self.sorter.begin_transfer(TransferDirection.FORWARD)
 

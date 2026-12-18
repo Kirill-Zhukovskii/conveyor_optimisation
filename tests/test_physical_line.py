@@ -1,4 +1,5 @@
 import sys
+import json
 import csv
 import tempfile
 import unittest
@@ -121,10 +122,10 @@ class PhysicalLineTests(unittest.TestCase):
         self.assertEqual(len(engine.backlog.workpieces), 15)
         engine.step(2.0)
         self.assertEqual(len(engine.backlog.workpieces), 15)
-        engine.step(10.1)
+        engine.step(2.1)
         self.assertEqual(len(engine.backlog.workpieces), 14)
 
-    def test_generate_line_uses_requested_random_workpiece_count(self):
+    def test_generate_line_uses_requested_count_and_demo_energy(self):
         first = generate_line(23, seed=123)
         second = generate_line(23, seed=123)
         self.assertEqual(len(first.backlog.workpieces), 23)
@@ -137,7 +138,7 @@ class PhysicalLineTests(unittest.TestCase):
             [wp.energy_wh for wp in first.backlog.workpieces],
             [wp.energy_wh for wp in second.backlog.workpieces],
         )
-        self.assertGreater(len({wp.energy_wh for wp in first.backlog.workpieces}), 1)
+        self.assertEqual({wp.energy_wh for wp in first.backlog.workpieces}, {100})
 
     def test_generate_line_rejects_empty_line(self):
         with self.assertRaises(ValueError):
@@ -197,7 +198,7 @@ class PhysicalLineTests(unittest.TestCase):
                 rows = list(csv.DictReader(handle))
         self.assertEqual([row["workpiece_id"] for row in rows], expected_ids)
         self.assertEqual([row["backlog_position"] for row in rows], ["1", "2", "3"])
-        self.assertEqual([row["release_time"] for row in rows], ["1.0", "13.0", "25.0"])
+        self.assertEqual([row["release_time"] for row in rows], ["1.0", "5.0", "9.0"])
         self.assertTrue(all(row["status"] == "backlog" for row in rows))
 
     def test_backlog_csv_round_trip(self):
@@ -212,15 +213,29 @@ class PhysicalLineTests(unittest.TestCase):
         config_file = Path(__file__).resolve().parents[1] / "config.json"
         config = load_config(config_file)
         self.assertEqual(config.electricity_start, "18/08/2026 00:00")
-        self.assertEqual(config.number_of_workpieces, 50)
+        self.assertEqual(config.number_of_workpieces, 75)
+        self.assertEqual(config.ot_tolerance_percent, 10)
         self.assertEqual(config.random_seed, 123)
-        self.assertEqual(config.workpiece_release_interval_minutes, 15.0)
+        self.assertEqual(config.workpiece_release_interval_minutes, 4.0)
         self.assertEqual([station.power_w for station in config.power_stations],
-                         [50, 100, 150, 200])
+                         [100, 300, 200, 500, 400])
         self.assertEqual([station.system_type for station in config.power_stations],
-                         [1, 1, 1, 1])
+                         [1, 1, 1, 1, 1])
         self.assertEqual(resolve_config_path(config_file, config.electricity_price_file),
-                         config_file.parent / "electricity_prices.csv")
+                         config_file.parent / "data" / "demo_prices.csv")
+
+    def test_seeded_power_shuffle_is_repeatable_and_keeps_station_ids(self):
+        source = Path(__file__).resolve().parents[1] / "config.json"
+        data = json.loads(source.read_text(encoding="utf-8"))
+        data["station_power_seed"] = 42
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "config.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            first = load_config(path).power_stations
+            self.assertEqual(first, load_config(path).power_stations)
+        self.assertEqual([s.station_id for s in first], [1, 2, 3, 4, 5])
+        self.assertNotEqual(first, load_config(source).power_stations)
+        self.assertCountEqual([s.power_w for s in first], [100, 200, 300, 400, 500])
 
     def test_configured_workpiece_release_interval_is_used(self):
         engine = generate_line(3, seed=1, workpiece_release_interval_minutes=5.0)

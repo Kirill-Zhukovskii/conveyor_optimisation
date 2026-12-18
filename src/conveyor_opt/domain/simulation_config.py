@@ -11,4 +11,5 @@ class SimulationConfig:
     number_of_workpieces: int
     random_seed: int | None
     workpiece_release_interval_minutes: float
+    ot_tolerance_percent: float = 10.0
 

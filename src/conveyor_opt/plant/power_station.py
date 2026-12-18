@@ -21,6 +21,9 @@ class PowerStation:
         self.queue: deque[Workpiece] = deque()
         self.current: Workpiece | None = None
         self.remaining_minutes = 0.0
+        self.paused = False
+        self.delay_minutes = 0.0
+        self.delay_reported = False
         self.completed: list[Workpiece] = []
 
     def can_accept(self) -> bool:
@@ -40,6 +43,8 @@ class PowerStation:
                     and current_time + 1e-9 < planned_start):
                 return None
             self.current = self.queue.popleft()
+            self.delay_minutes = 0.0
+            self.delay_reported = False
             self.current.status = WorkpieceStatus.PROCESSING
             self.remaining_minutes = self.config.processing_minutes(self.current.energy_wh)
             return self.current
@@ -48,6 +53,9 @@ class PowerStation:
     def update(self, dt_minutes: float, current_time: float | None = None) -> Workpiece | None:
         self.start_if_possible(current_time)
         if self.current is None:
+            return None
+        if self.paused:
+            self.delay_minutes += dt_minutes
             return None
         self.remaining_minutes -= dt_minutes
         if self.remaining_minutes > 1e-9:
@@ -58,6 +66,10 @@ class PowerStation:
         self.current = None
         self.remaining_minutes = 0.0
         return completed
+
+    @property
+    def producing(self) -> bool:
+        return self.busy and not self.paused
 
     @property
     def progress(self) -> float:

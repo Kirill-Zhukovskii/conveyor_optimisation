@@ -13,8 +13,9 @@ TEXT = (232, 236, 241)
 MUTED = (151, 162, 177)
 TRUE_LIGHT = (45, 232, 126)
 FALSE_LIGHT = (91, 38, 44)
-TYPE_COLOURS = {1: (79, 157, 255), 2: (255, 184, 77),
-                3: (184, 105, 255), 4: (255, 91, 111)}
+UNASSIGNED = (160, 169, 180)
+STATION_COLOURS = ((79, 157, 255), (255, 184, 77), (184, 105, 255),
+                   (255, 91, 111), (50, 222, 192))
 
 
 class ConveyorLineRenderer:
@@ -22,18 +23,84 @@ class ConveyorLineRenderer:
     FIRST_X = 130
     PITCH = CONVEYOR_WIDTH + SORTER_SIZE
 
-    def __init__(self, pg) -> None:
+    def __init__(self, pg, station_count=5) -> None:
         self.pg = pg
+        # Keep the physical dimensions and leave room for the finished bin.
+        self.chart_x = max(780, self.FIRST_X + station_count * self.PITCH + 158)
+        self.size = (self.chart_x + 340, 460)
         self.font = pg.font.SysFont("consolas", 14)
         self.small = pg.font.SysFont("consolas", 10)
         self.title = pg.font.SysFont("consolas", 20, bold=True)
+        self.buttons = {}
+        self.station_colours = {}
+
+    def hit_test(self, position):
+        return next((name for name, rect in self.buttons.items() if rect.collidepoint(position)), "")
+
+    def button(self, surface, name, label, x, y, width, enabled=True):
+        rect = self.pg.Rect(x, y, width, 20)
+        if enabled:
+            self.buttons[name] = rect
+        self.pg.draw.rect(surface, QUEUE if enabled else BACKGROUND, rect)
+        self.pg.draw.rect(surface, EDGE if enabled else QUEUE, rect, 1)
+        self.text(surface, label, rect.centerx - self.small.size(label)[0] // 2,
+                  y + 4, self.small, TEXT if enabled else MUTED)
+
+    def draw_controls(self, surface, engine, paused):
+        box = self.pg.Rect(616, 16, 14, 14)
+        self.pg.draw.rect(surface, EDGE, box, 1)
+        if engine.ot_enabled:
+            self.pg.draw.lines(surface, TRUE_LIGHT, False, [(619, 23), (622, 26), (627, 19)], 2)
+        self.text(surface, "OT level", 637, 15, self.font)
+        if not engine.awaiting_review:
+            self.buttons["ot"] = self.pg.Rect(616, 14, 94, 20)
+            self.button(surface, "pause", "Resume line" if paused else "Pause line", 616, 41, 88)
+        else:
+            self.button(surface, "continue", "Continue line", 616, 41, 88)
+        self.button(surface, "reset", "Reset", 710, 41, 52)
+        for index, station in enumerate(engine.stations):
+            machine = station.power_station
+            x = self.FIRST_X + index * self.PITCH + CONVEYOR_WIDTH + SORTER_SIZE // 2
+            self.button(surface, f"station_{index}",
+                        "Resume station" if machine.paused else "Pause station",
+                        x - 49, 241, 98, machine.busy and not engine.awaiting_review)
+        if engine.awaiting_review:
+            self.draw_negotiation(surface, engine.negotiations[-1])
+
+    def draw_negotiation(self, surface, negotiation):
+        # Cover the controller lights only while the line is stopped for review.
+        n = negotiation
+        top = 302 if len(n.proposals) <= 2 else 264
+        panel = self.pg.Rect(114, top, 648, 416 - top)
+        self.pg.draw.rect(surface, BACKGROUND, panel)
+        self.pg.draw.rect(surface, EDGE, panel, 1)
+        self.text(surface, f"Agent {n.source} detected a malfunction. {n.delayed_id} is running "
+                  f"{n.delay_minutes:.1f} min late.", 126, top + 5, self.font, (255, 193, 74))
+        question = (f"Who can help with {n.target_id}?" if n.target_id
+                    else "No eligible workpiece before the first sorter.")
+        self.text(surface, question, 126, top + 22, self.font)
+        for index, bid in enumerate(n.proposals):
+            unit = "piece" if bid.buffered == 1 else "pieces"
+            reply = bid.reason or f"I can finish {n.target_id} in about {bid.eta_minutes:.1f} min."
+            self.text(surface, f"Agent {bid.station_id}  I have {bid.buffered} {unit} in my buffer. {reply}",
+                      126, top + 40 + index * 17, self.font)
+        result = (f"{n.target_id} assigned to Station {n.winner} (fastest offer)."
+                  if n.winner is not None else "No available alternative. Keep the existing route.")
+        self.text(surface, result, 126, 378, self.font, TRUE_LIGHT if n.winner is not None else MUTED)
+        self.text(surface, "SPACE to continue the line. Resume the paused station separately.",
+                  126, 399, self.small, MUTED)
 
     def draw(self, surface, engine, paused: bool, speed: float) -> None:
+        self.buttons.clear()
+        self.station_colours = {
+            station.config.station_id: STATION_COLOURS[i % len(STATION_COLOURS)]
+            for i, station in enumerate(engine.stations)
+        }
         surface.fill(BACKGROUND)
         mode_name = engine.routing_mode.value.capitalize()
         self.text(surface, f"{mode_name} conveyor controller", 18, 14, self.title)
         self.text(surface, f"Time {engine.time:7.1f} min   Speed {speed:g}x   "
-                           f"{'PAUSED' if paused else 'RUNNING'}", 18, 44, self.font)
+                           f"{'PAUSED' if paused or engine.awaiting_review else 'RUNNING'}", 18, 44, self.font)
         meter = engine.power_meter
         displayed_price = meter.price_per_kwh * meter.price_schedule.display_multiplier
         self.text(surface, f"Power {meter.current_power_w:5.0f} W", 435, 14, self.font)
@@ -49,14 +116,14 @@ class ConveyorLineRenderer:
         self.draw_finished(surface, engine)
         self.draw_legend(surface)
         self.draw_power_charts(surface, engine)
+        self.draw_controls(surface, engine, paused)
 
     def draw_backlog(self, surface, engine) -> None:
         box = self.pg.Rect(18, 98, 82, 200)
         self.pg.draw.rect(surface, QUEUE, box)
         self.pg.draw.rect(surface, EDGE, box, 1)
         self.text(surface, "BACKLOG", 27, 104, self.small)
-        for index, wp in enumerate(engine.backlog.workpieces):
-            self.workpiece(surface, wp, 24 + index % 5 * 14, 124 + index // 5 * 14)
+        self.draw_storage(surface, engine.backlog.workpieces, box)
         self.text(surface, f"stored {len(engine.backlog.workpieces)}", 27, 280, self.small)
         self.pg.draw.line(surface, MUTED, (100, 135), (self.FIRST_X, 135), 1)
 
@@ -74,10 +141,12 @@ class ConveyorLineRenderer:
         pg.draw.circle(surface, TRUE_LIGHT if station.sorter.sensor_active else FALSE_LIGHT,
                        sorter.center, 3)
         pg.draw.rect(surface, QUEUE, queue); pg.draw.rect(surface, EDGE, queue, 1)
-        pg.draw.rect(surface, (40, 112, 91) if station.power_station.busy else (58, 68, 80), power)
+        colour = (40, 112, 91) if station.power_station.busy else (58, 68, 80)
+        pg.draw.rect(surface, FALSE_LIGHT if station.power_station.paused else colour, power)
         pg.draw.rect(surface, EDGE, power, 1)
+        pg.draw.rect(surface, self.station_colours[station.config.station_id], (x, y - 16, 10, 10))
         self.text(surface, f"S{station.config.station_id} / TYPE {station.config.system_type}",
-                  x, y - 17, self.small)
+                  x + 14, y - 17, self.small)
         self.text(surface, f"{station.config.power_w:.0f} W", power.x + 15, power.y + 5, self.small)
 
         for item in station.conveyor.items:
@@ -127,28 +196,36 @@ class ConveyorLineRenderer:
             self.text(surface, label, lx + 11, ly, self.small, TEXT if value else MUTED)
 
     def draw_finished(self, surface, engine) -> None:
-        x = self.FIRST_X + len(engine.stations) * self.PITCH + 25
+        x = self.FIRST_X + len(engine.stations) * self.PITCH + 48
         box = self.pg.Rect(x, 98, 90, 200)
         self.pg.draw.rect(surface, QUEUE, box); self.pg.draw.rect(surface, EDGE, box, 1)
         self.text(surface, "FINISHED", x + 18, 104, self.small)
-        for index, wp in enumerate(engine.finished.workpieces):
-            self.workpiece(surface, wp, x + 8 + index % 5 * 14, 124 + index // 5 * 14)
-        self.text(surface, str(len(engine.finished.workpieces)), x + 38, 238, self.font)
+        self.draw_storage(surface, engine.finished.workpieces, box)
+        self.text(surface, str(len(engine.finished.workpieces)), x + 38, 280, self.font)
+
+    def draw_storage(self, surface, pieces, box):
+        # Six columns keep all 75 demo pieces above the count in the original boxes.
+        for index, wp in enumerate(pieces):
+            if index >= 6 * 13:
+                break
+            self.workpiece(surface, wp, box.centerx - 35 + index % 6 * 12, 124 + index // 6 * 12)
 
     def draw_legend(self, surface) -> None:
         y = 420
         self.text(surface, "Workpieces", 18, y, self.font)
-        for type_id in (1,):
-            x = 120 + (type_id - 1) * 82
-            self.pg.draw.rect(surface, TYPE_COLOURS[type_id], (x, y, 10, 10))
-            self.text(surface, f"type {type_id}", x + 14, y - 2, self.small)
-        self.pg.draw.circle(surface, TRUE_LIGHT, (485, y + 5), 4)
-        self.text(surface, "TRUE", 495, y - 2, self.small)
-        self.pg.draw.circle(surface, FALSE_LIGHT, (545, y + 5), 4)
-        self.text(surface, "FALSE", 555, y - 2, self.small)
+        self.pg.draw.rect(surface, UNASSIGNED, (120, y, 10, 10))
+        self.text(surface, "Unassigned", 134, y - 2, self.small)
+        for i, (station_id, colour) in enumerate(self.station_colours.items()):
+            x = 210 + i * 82
+            self.pg.draw.rect(surface, colour, (x, y, 10, 10))
+            self.text(surface, f"Station {station_id}", x + 14, y - 2, self.small)
+        self.pg.draw.circle(surface, TRUE_LIGHT, (645, y + 5), 4)
+        self.text(surface, "TRUE", 655, y - 2, self.small)
+        self.pg.draw.circle(surface, FALSE_LIGHT, (705, y + 5), 4)
+        self.text(surface, "FALSE", 715, y - 2, self.small)
 
     def draw_power_charts(self, surface, engine) -> None:
-        panel = self.pg.Rect(780, 12, 325, 430)
+        panel = self.pg.Rect(self.chart_x, 12, 325, 430)
         self.pg.draw.rect(surface, (24, 31, 41), panel)
         self.pg.draw.rect(surface, EDGE, panel, 1)
         self.text(surface, "SYSTEM ELECTRICITY", panel.x + 12, panel.y + 10, self.font)
@@ -239,7 +316,8 @@ class ConveyorLineRenderer:
 
     def workpiece(self, surface, wp, x, y) -> None:
         rect = self.pg.Rect(x, y, WORKPIECE_SIZE, WORKPIECE_SIZE)
-        self.pg.draw.rect(surface, TYPE_COLOURS.get(wp.type_id, TEXT), rect)
+        colour = self.station_colours.get(wp.destination, UNASSIGNED)
+        self.pg.draw.rect(surface, colour, rect)
         self.pg.draw.rect(surface, (245, 248, 250), rect, 1)
 
     def text(self, surface, value, x, y, font, colour=TEXT) -> None:

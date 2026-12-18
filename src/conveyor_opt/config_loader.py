@@ -1,4 +1,6 @@
 import json
+import math
+import random
 from pathlib import Path
 
 from conveyor_opt.domain.simulation_config import SimulationConfig
@@ -17,14 +19,18 @@ def load_config(path: str | Path) -> SimulationConfig:
         raw_seed = raw.get("random_seed")
         random_seed = None if raw_seed is None else int(raw_seed)
         release_interval = float(raw["workpiece_release_interval_minutes"])
+        powers = [float(row["power_w"]) for row in station_rows]
+        # Both planning and execution must see the same station ratings.
+        if raw.get("station_power_seed") is not None:
+            random.Random(int(raw["station_power_seed"])).shuffle(powers)
         stations = [
             StationConfig(
                 station_id=int(row["station_id"]),
-                power_w=float(row["power_w"]),
+                power_w=power,
                 buffer_capacity=int(row["buffer_capacity"]),
                 system_type=int(row.get("system_type", 1)),
             )
-            for row in station_rows
+            for row, power in zip(station_rows, powers)
         ]
         config = SimulationConfig(
             electricity_start=str(electricity["start"]),
@@ -33,6 +39,7 @@ def load_config(path: str | Path) -> SimulationConfig:
             number_of_workpieces=number_of_workpieces,
             random_seed=random_seed,
             workpiece_release_interval_minutes=release_interval,
+            ot_tolerance_percent=float(raw.get("ot_tolerance_percent", 10)),
         )
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError(f"invalid configuration in {config_path}: {error}") from error
@@ -50,6 +57,8 @@ def resolve_config_path(config_file: str | Path, referenced_path: str | Path) ->
 
 
 def _validate_config(config: SimulationConfig) -> None:
+    if not math.isfinite(config.ot_tolerance_percent) or config.ot_tolerance_percent <= 0:
+        raise ValueError("ot_tolerance_percent must be finite and positive")
     if config.number_of_workpieces < 1:
         raise ValueError("number_of_workpieces must be at least 1")
     if config.workpiece_release_interval_minutes <= 0:

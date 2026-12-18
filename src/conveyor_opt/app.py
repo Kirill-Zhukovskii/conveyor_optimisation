@@ -68,6 +68,7 @@ def main(argv: list[str] | None = None) -> int:
                 config.workpiece_release_interval_minutes
             ),
             routing_mode=routing_mode,
+            ot_tolerance_percent=config.ot_tolerance_percent,
         )
     except (OSError, ValueError) as error:
         parser.error(str(error))

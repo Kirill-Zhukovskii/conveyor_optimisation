@@ -1,99 +1,112 @@
-# Physical Conveyor Visualisation
+# Conveyor lab
 
-This physical simulation supports baseline type routing and execution of a
-schedule produced by the CSV optimiser.
+The default simulation runs 75 Type 1 workpieces of 100 Wh through five conveyors.
+Each sorter feeds a three-place FIFO buffer and a production station.
+The feeder releases a piece every four minutes so the baseline uses all five stations.
 
-In `--mode optimized`, each workpiece passes unassigned sorting stations and is
-pushed into exactly the `production_station` selected by CP-SAT. If its route
-or assigned station is blocked, it waits instead of entering a different
-station. Supplying an older separate `--schedule-file` also selects optimized
-mode automatically.
+| Station | Power | Processing time per piece | Color |
+|---|---:|---:|---|
+| 1 | 100 W | 60 min | Blue |
+| 2 | 300 W | 20 min | Orange |
+| 3 | 200 W | 30 min | Purple |
+| 4 | 500 W | 12 min | Red |
+| 5 | 400 W | 15 min | Turquoise |
 
-The four stations are arranged as:
+The default `station_power_seed` in `config.json` is `null`, which keeps the
+listed order. Set it to an integer to shuffle the five ratings reproducibly.
+Change that number to try another order. Regenerate the IT schedule after
+changing the seed so planning and simulation use the same ratings.
 
-```text
-conveyor -> sorter -> next conveyor
-                |
-                v
-          20 x 40 queue
-                |
-                v
-          power station
-```
+## Run the demo
 
-Exact model/display dimensions:
-
-- Workpiece: `10 x 10`
-- Conveyor: `100 x 20`
-- Sorting station: `20 x 20`
-- Power-station queue: `20 x 40`
-
-All default workpieces and stations use type 1. The baseline controller fills
-station 1 first; when its queue is full, workpieces continue to station 2, then
-station 3, and finally station 4. Station powers remain different. Green
-controller lights are true; dark red lights are false.
-
-All workpieces are visible in backlog when the simulation starts. The feeder
-uses each CSV `release_time` and the interval from `config.json`; blocking can
-delay the actual physical release.
-
-## Run
-
-The default parameters are stored in `config.json`: electricity data and start
-time, power-station ratings and buffer capacities, number of workpieces, and
-the random seed used to reproduce a backlog. The delay between workpiece
-releases is set with `workpiece_release_interval_minutes`.
+From the project directory in PowerShell, with the virtual environment installed, run
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe generate_backlog.py
 .\.venv\Scripts\python.exe main.py
 ```
 
-Backlog generation is separate from the application. `generate_backlog.py`
-reads the workpiece count, random seed, and release interval from `config.json`
-and writes `backlog.csv`. Override the count and seed when needed:
+The baseline controller sends each piece to the first matching station with
+space. When a queue fills, later pieces continue downstream. The same
+`RoutingController.decide` method handles all modes. A fixed destination
+from IT or OT takes priority over type routing. A piece at a full assigned
+station waits.
 
-```powershell
-.\.venv\Scripts\python.exe generate_backlog.py --workpieces 20 --seed 123
-```
+Workpiece colors follow the current destination. Unassigned pieces are gray until a sorter
+commits to a station or an agent assigns one. An OT reassignment changes the
+color immediately. The workpiece keeps its original type throughout.
 
-Load another configuration with `--config path\to\config.json`. `main.py` reads
-the workpieces from `backlog.csv`; it does not generate or overwrite them.
+## Try a malfunction
 
-Electricity prices are loaded from the root `electricity_prices.csv`. Its
-`timestamp,c/kWh` values are extracted from `18/08/2026 00:00` by default and
-converted to relative simulation minutes. The GUI plots whole-line power, the
-active electricity price, and accumulated cost. Closing it writes all readings
-to `power_log.csv`.
+1. Leave **OT level** checked. Wait until Station 1 starts WP001.
+2. Click **Pause station** on Station 1. Its processing and power use stop.
+   The rest of the line and the simulation clock keep running.
+3. At six minutes of lost processing time, the projected delay reaches 10%
+   of WP001's nominal duration. The simulation freezes for review. The
+   agents show their buffer loads, estimated time to completion and award.
+4. Click **Continue line** to follow the workpiece in the winning station's
+   color. Click **Resume station** separately to finish WP001.
+5. Uncheck **OT level**, click **Reset** and try the same pause again.
+   There will be no bidding or automatic pause. Reset clears previous
+   awards and restores the original backlog while preserving the checkbox.
 
-Use `main.py --backlog-file path\to\backlog.csv` to run another saved backlog,
-or `generate_backlog.py --output path\to\backlog.csv` to create one.
+**Pause line** freezes the whole simulation without creating a delay.
+Space pauses or continues the line, N advances one step while paused,
+R resets, and + or - changes speed. Closing the window writes the power
+readings to `power_log.csv`.
 
-Each backlog row supplies that individual workpiece's immutable `type_id` and
-`energy_wh`. To execute optimizer assignments and planned times, load both
-optimizer outputs:
+### How bids work
+
+The simulation models agents in Python. No external runtime is needed.
+Each workpiece can trigger one review when its accumulated pause reaches
+`ot_tolerance_percent` of its processing time. A review leaves the workpiece
+in production and all queued work in place. Once the first sorter begins a
+transfer, that workpiece's route is locked.
+
+In baseline mode, agents bid on the next compatible unassigned piece.
+With an IT plan, they bid on the next eligible piece destined for the
+delayed station. A bidder must be compatible, running or idle, and have
+buffer space. Its estimate includes release time, nominal travel, current
+work, queued work, earlier assigned arrivals and planned start times.
+Future blockages can change actual completion times.
+
+The shortest estimated time wins, with lower station ID breaking ties.
+Without an eligible piece or an available bidder, the existing route stays
+in effect. OT overrides are separate from IT assignments. Switching OT off
+stops new negotiations and preserves completed decisions until reset.
+
+## Run with an IT schedule
+
+Generate a fresh schedule after changing stations, prices or backlog.
+Run the following commands in order.
 
 ```powershell
 .\.venv\Scripts\python.exe conveyor_optimizer.py
+.\.venv\Scripts\python.exe main.py --mode optimized --backlog-file optimized_backlog.csv
 ```
 
-This writes `optimized_backlog.csv` and `optimized_summary.json` directly in
-the project root; no results directory is created. The optimized backlog is
-ordered by planned departure and includes each selected departure time, power
-station, production start/finish, and estimated electricity cost. The complete
-CP-SAT formulation is documented in `CP_SAT_MODEL.md`.
+The optimizer writes `optimized_backlog.csv` and `optimized_summary.json`.
+See [the CP-SAT model](CP_SAT_MODEL.md) for the formulation. A separate
+`--schedule-file` is also supported. Uncheck **OT level** to execute the
+IT schedule without agent intervention.
+
+## Configuration and prices
+
+Both programs read `config.json` and `backlog.csv` by default. The synthetic
+tariff in `data/demo_prices.csv` changes every three hours, starting at
+midnight. Prices in cents per kWh are 6, 42, 4, 30, 3, 38, 5 and 2.
+The final price stays in effect beyond 24 hours. The optimizer still uses
+15-minute scheduling slots. The original `electricity_prices.csv` is
+available by setting `electricity.price_file` in the configuration.
+
+Use `--config` to select another configuration. Backlog generation is
+separate. Run `generate_backlog.py` to regenerate the default CSV, or
+`generate_backlog.py --workpieces 20 --seed 123 --output sample.csv`
+for a separate file. Pass it to the simulator with `--backlog-file`
+and to the optimizer with `--backlog`.
+
+## Tests
 
 ```powershell
-.\.venv\Scripts\python.exe main.py `
-  --mode optimized `
-  --backlog-file optimized_backlog.csv
+.\.venv\Scripts\python.exe -m unittest discover -s tests
 ```
-
-Controls:
-
-- `Space`: pause or resume
-- `N`: advance one step while paused
-- `R`: reset all workpieces to backlog
-- `+` / `-`: change simulation speed
-

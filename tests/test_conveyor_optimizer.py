@@ -25,15 +25,17 @@ class ConveyorOptimizerTests(unittest.TestCase):
                 ROOT / "config.json", None, ROOT / "backlog.csv", 15, 24
             )
         )
-        self.assertEqual(len(stations), 4)
+        self.assertEqual([s["power"] for s in stations], [100, 300, 200, 500, 400])
         self.assertEqual({station["type"] for station in stations}, {1})
-        self.assertEqual(len(workpieces), 50)
+        self.assertEqual(len(workpieces), config.number_of_workpieces)
         self.assertEqual({workpiece.type_id for workpiece in workpieces}, {1})
         self.assertEqual({workpiece.energy_wh for workpiece in workpieces}, {100})
         self.assertEqual(len(prices), 96)
         self.assertEqual(horizon, 96)
         self.assertEqual(beginning.strftime("%d/%m/%Y %H:%M"), "18/08/2026 00:00")
-        self.assertEqual(config.number_of_workpieces, 50)
+        self.assertEqual(config.number_of_workpieces, 75)
+        self.assertEqual(prices, [v for v in (0.06, 0.42, 0.04, 0.30,
+                                              0.03, 0.38, 0.05, 0.02) for _ in range(12)])
 
     def test_processing_duration_depends_on_station_power(self):
         self.assertEqual(optimizer.processing_slots(100, 50, 15), 8)

@@ -10,12 +10,13 @@ from conveyor_opt.plant.transfer_direction import TransferDirection
 from conveyor_opt.plant.backlog_storage import BacklogStorage
 from conveyor_opt.plant.finished_storage import FinishedStorage
 from .events import EventLogger
+from .ot import Negotiation, negotiate
 from .power_meter import PowerMeter
 from .price_schedule import PriceSchedule
 
 
 class BaselinePhysicalEngine:
-    """Fixed-step physical conveyor line using only the baseline type controller."""
+    """Fixed-step physical line with optional OT intervention in either mode."""
 
     MAX_STEP_MINUTES = 0.05
     FEED_INTERVAL_MINUTES = 12.0
@@ -25,7 +26,13 @@ class BaselinePhysicalEngine:
                  electricity_price_per_kwh: float = 0.20,
                  price_schedule: PriceSchedule | None = None,
                  feed_interval_minutes: float | None = None,
-                 routing_mode: RoutingMode = RoutingMode.BASELINE) -> None:
+                 routing_mode: RoutingMode = RoutingMode.BASELINE,
+                 ot_tolerance_percent: float = 10.0,
+                 ot_enabled: bool = True) -> None:
+        self.ot_tolerance_percent = ot_tolerance_percent
+        self.ot_enabled = ot_enabled
+        self.negotiations: list[Negotiation] = []
+        self.awaiting_review = False
         if routing_mode == RoutingMode.OPTIMIZED:
             missing = [
                 workpiece.id for workpiece in workpieces
@@ -73,11 +80,39 @@ class BaselinePhysicalEngine:
     def reset(self) -> None:
         self.__init__(self._initial_configs, self._initial_workpieces,
                       self._electricity_price_per_kwh, self._price_schedule,
-                      self.feed_interval_minutes, self.routing_mode)
+                      self.feed_interval_minutes, self.routing_mode,
+                      self.ot_tolerance_percent, self.ot_enabled)
+
+    @property
+    def feed_ready_in(self) -> float:
+        return self._feed_cooldown
+
+    def toggle_station_pause(self, index: int) -> None:
+        station = self.stations[index]
+        machine = station.power_station
+        if not machine.busy or self.awaiting_review:
+            return
+        machine.paused = not machine.paused
+        self.events.record(self.time, "station_pause" if machine.paused else "station_resume",
+                           machine.current.id, station.config.station_id)
+
+    def _check_overruns(self) -> None:
+        for station in self.stations:
+            machine = station.power_station
+            if not machine.paused or machine.delay_reported:
+                continue
+            duration = station.config.processing_minutes(machine.current.energy_wh)
+            if machine.delay_minutes + 1e-9 < duration * self.ot_tolerance_percent / 100:
+                continue
+            machine.delay_reported = True
+            self.events.record(self.time, "overrun", machine.current.id, station.config.station_id)
+            self.negotiations.append(negotiate(self, station))
+            self.awaiting_review = True
+            break
 
     def step(self, dt_minutes: float) -> None:
         remaining = dt_minutes
-        while remaining > 1e-9:
+        while remaining > 1e-9 and not self.awaiting_review:
             step = min(remaining, self.MAX_STEP_MINUTES)
             self._fixed_step(step)
             remaining -= step
@@ -138,7 +173,7 @@ class BaselinePhysicalEngine:
         total_power_w = sum(
             station.config.power_w
             for station in self.stations
-            if station.power_station.busy
+            if station.power_station.producing
         )
         self.power_meter.record(self.time, dt, total_power_w)
 
@@ -154,6 +189,8 @@ class BaselinePhysicalEngine:
             next_station = self.stations[index + 1] if index + 1 < len(self.stations) else None
             station.evaluate_controller(next_station)
         self.time += dt
+        if self.ot_enabled:
+            self._check_overruns()
 
     def is_finished(self) -> bool:
         return (
