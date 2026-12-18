@@ -41,6 +41,36 @@ class ConveyorOptimizerTests(unittest.TestCase):
         self.assertEqual(optimizer.processing_slots(100, 50, 15), 8)
         self.assertEqual(optimizer.processing_slots(100, 200, 15), 2)
 
+    def test_cost_splits_automatic_start_across_price_change(self):
+        # 300 W for ten minutes at 0.30 and ten at 0.10.
+        self.assertAlmostEqual(optimizer.production_cost(
+            100, 300, 5 / 15, 20 / 15, [0.30, 0.10], 15), 0.02)
+
+    @unittest.skipUnless(importlib.util.find_spec("ortools"), "OR-Tools not installed")
+    def test_cheap_price_moves_release_instead_of_holding_an_idle_machine(self):
+        selected, _ = optimizer.solve_cpsat(
+            SimpleNamespace(workpiece_release_interval_minutes=15),
+            [Workpiece("piece", 1, 100, deadline=90)],
+            [{"id": 1, "type": 1, "power": 400, "capacity": 3, "travel": 1}],
+            [1, 1, 1, 0.1, 1, 1], 6, 15, seconds=5, workers=1, relative_gap=0)
+        self.assertEqual(selected[0]["departure"], 2)
+        self.assertEqual(selected[0]["start"], 3)
+        self.assertAlmostEqual(selected[0]["cost"], 0.01)
+
+    @unittest.skipUnless(importlib.util.find_spec("ortools"), "OR-Tools not installed")
+    def test_fifo_availability_survives_intervening_job_on_other_station(self):
+        selected, _ = optimizer.solve_cpsat(
+            SimpleNamespace(workpiece_release_interval_minutes=15),
+            [Workpiece(str(i), t, 100, deadline=180) for i, t in enumerate([1, 2, 1])],
+            [{"id": 1, "type": 1, "power": 100, "capacity": 1, "travel": 5.1 / 15},
+             {"id": 2, "type": 2, "power": 500, "capacity": 1, "travel": 10.2 / 15}],
+            [0.2] * 12, 12, 15, seconds=5, workers=1, relative_gap=0)
+        self.assertEqual([row["departure"] for row in selected], [0, 1, 2])
+        self.assertAlmostEqual(selected[0]["start"] * 15, 5.1)
+        self.assertAlmostEqual(selected[1]["start"] * 15, 25.2)
+        self.assertAlmostEqual(selected[1]["duration"] * 15, 12)
+        self.assertAlmostEqual(selected[2]["start"] * 15, 65.1)
+
     def test_saved_backlog_contains_assignment_and_departure(self):
         workpieces = [
             Workpiece("first-input", 1, 100, release_time=1),

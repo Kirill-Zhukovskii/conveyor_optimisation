@@ -16,11 +16,13 @@ class PygameApp:
         self.power_log_path = Path(power_log_path)
         self.speed_index = 2
         self.paused = False
+        self.pending_minutes = 0.0
 
     def action(self, name: str) -> None:
         if name == "reset":
             self.engine.reset()
             self.paused = False
+            self.pending_minutes = 0.0
         elif name in ("pause", "continue"):
             if self.engine.awaiting_review:
                 self.engine.awaiting_review = False
@@ -36,6 +38,19 @@ class PygameApp:
             self.speed_index = min(len(self.SPEEDS) - 1, self.speed_index + 1)
         elif name == "slower":
             self.speed_index = max(0, self.speed_index - 1)
+
+    def advance(self, minutes: float) -> None:
+        """Use whole simulation ticks regardless of the display frame rate."""
+        if self.paused or self.engine.awaiting_review or self.engine.is_finished():
+            return
+        tick = self.engine.MAX_STEP_MINUTES
+        self.pending_minutes += minutes
+        while self.pending_minutes + 1e-9 >= tick:
+            self.engine.step(tick)
+            self.pending_minutes -= tick
+            if self.engine.awaiting_review or self.engine.is_finished():
+                self.pending_minutes = 0.0
+                break
 
     def run(self) -> None:
         pg = self.pg
@@ -58,8 +73,7 @@ class PygameApp:
                 elif event.type == pg.MOUSEBUTTONDOWN and event.button == 1:
                     self.action(renderer.hit_test(event.pos))
             speed = self.SPEEDS[self.speed_index]
-            if not self.paused and not self.engine.is_finished() and not self.engine.awaiting_review:
-                self.engine.step(elapsed * speed)
+            self.advance(elapsed * speed)
             renderer.draw(screen, self.engine, self.paused, speed)
             pg.display.flip()
         self.engine.power_meter.export_csv(self.power_log_path)

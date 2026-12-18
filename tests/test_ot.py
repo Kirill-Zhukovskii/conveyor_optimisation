@@ -130,13 +130,18 @@ class NegotiationTests(unittest.TestCase):
         self.assertEqual(result.target_id, "next")
         self.assertEqual(result.winner, 3)
         self.assertEqual(line.backlog.workpieces[-1].assigned_station_id, 1)
-        self.assertAlmostEqual(result.proposals[1].eta_minutes, 82)
+        # Release at 20, travel 15.3 minutes and process for 15 minutes.
+        # The original forecast of minute 80 cannot hold up an OT bid.
+        self.assertAlmostEqual(result.proposals[1].eta_minutes, 37.3)
         line.awaiting_review = False
         line.toggle_station_pause(0)
         line.step(160)
         self.assertTrue(line.is_finished())
         self.assertEqual([w.id for w in line.stations[0].power_station.completed], ["running", "locked"])
         self.assertEqual(line.stations[2].power_station.completed[0].id, "next")
+        start = next(e.time for e in line.events.events
+                     if e.workpiece_id == "next" and e.kind == "production_start")
+        self.assertAlmostEqual(start, 35.3)
 
     def test_no_offer_preserves_schedule(self):
         line = BaselinePhysicalEngine(

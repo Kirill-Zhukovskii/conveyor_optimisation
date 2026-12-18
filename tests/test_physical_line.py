@@ -114,7 +114,7 @@ class PhysicalLineTests(unittest.TestCase):
         self.assertEqual(finished_by_station, {1: [1], 2: [2], 3: [3], 4: [4]})
 
     def test_backlog_is_visible_initially_and_feeds_over_time(self):
-        engine = generate_line(16, seed=7)
+        engine = generate_line(16, seed=7, workpiece_release_interval_minutes=4)
         self.assertEqual(len(engine.backlog.workpieces), 16)
         engine.step(0.5)
         self.assertEqual(len(engine.backlog.workpieces), 16)
@@ -189,7 +189,7 @@ class PhysicalLineTests(unittest.TestCase):
         self.assertEqual(schedule.display_multiplier, 100)
 
     def test_initial_backlog_is_saved_in_fifo_order(self):
-        engine = generate_line(3, seed=42)
+        engine = generate_line(3, seed=42, workpiece_release_interval_minutes=4)
         expected_ids = [workpiece.id for workpiece in engine.backlog.workpieces]
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "backlog.csv"
@@ -216,7 +216,7 @@ class PhysicalLineTests(unittest.TestCase):
         self.assertEqual(config.number_of_workpieces, 75)
         self.assertEqual(config.ot_tolerance_percent, 10)
         self.assertEqual(config.random_seed, 123)
-        self.assertEqual(config.workpiece_release_interval_minutes, 4.0)
+        self.assertEqual(config.workpiece_release_interval_minutes, 15.0)
         self.assertEqual([station.power_w for station in config.power_stations],
                          [100, 300, 200, 500, 400])
         self.assertEqual([station.system_type for station in config.power_stations],
@@ -303,12 +303,35 @@ class PhysicalLineTests(unittest.TestCase):
             ["to-two"],
         )
 
-    def test_power_station_waits_for_planned_start(self):
+    def test_power_station_ignores_start_forecast_and_serves_fifo(self):
         station = PowerStation(StationConfig(1, 100, 3))
         workpiece = Workpiece("planned", 1, 100, planned_start_time=45)
         station.accept(workpiece)
-        self.assertIsNone(station.start_if_possible(current_time=44.9))
-        self.assertEqual(station.start_if_possible(current_time=45), workpiece)
+        following = Workpiece("next", 1, 100, planned_start_time=200)
+        station.accept(following)
+        self.assertIs(station.start_if_possible(current_time=0), workpiece)
+        self.assertIsNone(station.start_if_possible(current_time=1))
+        station.update(60)
+        self.assertIs(station.start_if_possible(current_time=60), following)
+        self.assertEqual(workpiece.planned_start_time, 45)
+
+    def test_optimized_execution_needs_no_start_column(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "schedule.csv"
+            path.write_text(
+                "backlog_position,workpiece_id,type_id,planned_feed_time,production_station\n"
+                "1,first,1,15,1\n2,second,1,30,1\n", encoding="utf-8")
+            pieces = apply_optimized_schedule(
+                [Workpiece("first", 1, 100), Workpiece("second", 1, 100)], path, {1})
+        line = BaselinePhysicalEngine([StationConfig(1, 300)], pieces,
+                                      routing_mode=RoutingMode.OPTIMIZED)
+        line.step(70)
+        timestamps = {(e.workpiece_id, e.kind): e.time for e in line.events.events}
+        self.assertEqual(timestamps["first", "production_start"], 20.1)
+        self.assertEqual(timestamps["first", "piston_transfer"], 20.1)
+        self.assertEqual(timestamps["second", "piston_transfer"], 35.1)
+        self.assertEqual(timestamps["second", "production_start"], 40.1)
+        self.assertEqual(timestamps["first", "production_finish"], 40.1)
 
     def test_type_one_workpieces_fill_first_station_then_overflow(self):
         configs = [

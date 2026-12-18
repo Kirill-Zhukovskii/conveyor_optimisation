@@ -9,6 +9,7 @@ from conveyor_opt.domain.workpiece_status import WorkpieceStatus
 
 QUEUE_WIDTH = 20
 QUEUE_HEIGHT = 40
+MAX_BUFFER_CAPACITY = 3
 
 
 class PowerStation:
@@ -17,7 +18,7 @@ class PowerStation:
     def __init__(self, config: StationConfig) -> None:
         self.config = config
         # 10 px workpieces with a small visual gap fit three items in 40 px.
-        self.capacity = min(config.buffer_capacity, 3)
+        self.capacity = min(config.buffer_capacity, MAX_BUFFER_CAPACITY)
         self.queue: deque[Workpiece] = deque()
         self.current: Workpiece | None = None
         self.remaining_minutes = 0.0
@@ -37,11 +38,8 @@ class PowerStation:
         return True
 
     def start_if_possible(self, current_time: float | None = None) -> Workpiece | None:
+        """Start the FIFO head immediately. Planned times are forecasts only."""
         if self.current is None and self.queue:
-            planned_start = self.queue[0].planned_start_time
-            if (planned_start is not None and current_time is not None
-                    and current_time + 1e-9 < planned_start):
-                return None
             self.current = self.queue.popleft()
             self.delay_minutes = 0.0
             self.delay_reported = False

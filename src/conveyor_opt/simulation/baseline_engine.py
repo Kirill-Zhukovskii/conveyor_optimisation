@@ -119,6 +119,23 @@ class BaselinePhysicalEngine:
 
     def _fixed_step(self, dt: float) -> None:
         self._feed_cooldown = max(0.0, self._feed_cooldown - dt)
+        # Avoid accumulating binary round-off across release and tariff boundaries.
+        step_end = round(self.time + dt, 10)
+
+        # Charge and advance only work present at the start of this step.
+        # A piece transferred at step_end cannot consume power retroactively.
+        self._start_ready_stations(self.time)
+        total_power_w = sum(
+            station.config.power_w for station in self.stations
+            if station.power_station.producing
+        )
+        self.power_meter.record(self.time, dt, total_power_w)
+        for station in self.stations:
+            completed = station.power_station.update(dt, self.time)
+            if completed is not None:
+                self.finished.add(completed)
+                self.events.record(step_end, "production_finish", completed.id,
+                                   station.config.station_id)
 
         # Belts move, and their leading pieces enter free sorting stations.
         for station in self.stations:
@@ -127,13 +144,12 @@ class BaselinePhysicalEngine:
                 workpiece = station.conveyor.remove_at_exit()
                 if workpiece is not None:
                     station.sorter.receive(workpiece)
-                    self.events.record(self.time, "sorter_arrival", workpiece.id, station.config.station_id)
+                    self.events.record(step_end, "sorter_arrival", workpiece.id, station.config.station_id)
 
         # Admit a new item at the interval boundary, after existing belt items move.
         first = self.stations[0]
         next_workpiece = self.backlog.peek()
-        step_end = self.time + dt
-        if (self._feed_cooldown <= 0
+        if (self._feed_cooldown <= 1e-9
                 and next_workpiece is not None
                 and step_end + 1e-9 >= next_workpiece.release_time
                 and first.conveyor.can_accept()):
@@ -142,13 +158,7 @@ class BaselinePhysicalEngine:
             self.events.record(step_end, "backlog_release", workpiece.id, 1)
             self._feed_cooldown = self.feed_interval_minutes
 
-        # Pure controller evaluation is separate from physical actuation.
-        for index, station in enumerate(self.stations):
-            next_station = self.stations[index + 1] if index + 1 < len(self.stations) else None
-            command = station.evaluate_controller(next_station)
-            station.apply_command(command)
-
-        # Complete animated piston/forward transfers.
+        # Complete only transfers that were already underway.
         for index, station in enumerate(self.stations):
             transfer = station.sorter.update(dt)
             if transfer is None:
@@ -157,40 +167,27 @@ class BaselinePhysicalEngine:
             if direction == TransferDirection.DOWN:
                 if not station.power_station.accept(workpiece):
                     raise RuntimeError("controller allowed transfer into a full power-station queue")
-                self.events.record(self.time + dt, "piston_transfer", workpiece.id, station.config.station_id)
+                self.events.record(step_end, "piston_transfer", workpiece.id, station.config.station_id)
             else:
                 next_station = self.stations[index + 1]
                 if not next_station.conveyor.add_workpiece(workpiece):
                     raise RuntimeError("controller allowed transfer into a blocked conveyor")
-                self.events.record(self.time + dt, "forward_transfer", workpiece.id, next_station.config.station_id)
+                self.events.record(step_end, "forward_transfer", workpiece.id, next_station.config.station_id)
 
-        for station in self.stations:
-            started = station.power_station.start_if_possible(self.time)
-            if started is not None:
-                self.events.record(self.time, "production_start", started.id,
-                                   station.config.station_id)
-
-        total_power_w = sum(
-            station.config.power_w
-            for station in self.stations
-            if station.power_station.producing
-        )
-        self.power_meter.record(self.time, dt, total_power_w)
-
-        for station in self.stations:
-            completed = station.power_station.update(dt, self.time)
-            if completed is not None:
-                self.finished.add(completed)
-                self.events.record(self.time + dt, "production_finish", completed.id,
-                                   station.config.station_id)
-
-        # Refresh input/output lights after physical state changes.
+        # A newly freed machine or a fresh arrival can start immediately.
+        self._start_ready_stations(step_end)
         for index, station in enumerate(self.stations):
             next_station = self.stations[index + 1] if index + 1 < len(self.stations) else None
-            station.evaluate_controller(next_station)
-        self.time += dt
+            station.apply_command(station.evaluate_controller(next_station))
+        self.time = step_end
         if self.ot_enabled:
             self._check_overruns()
+
+    def _start_ready_stations(self, time: float) -> None:
+        for station in self.stations:
+            started = station.power_station.start_if_possible()
+            if started is not None:
+                self.events.record(time, "production_start", started.id, station.config.station_id)
 
     def is_finished(self) -> bool:
         return (

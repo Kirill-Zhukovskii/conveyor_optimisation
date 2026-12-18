@@ -14,7 +14,7 @@
     {
       "station_id": 2,
       "system_type": 1,
-      "power_w": 300,
+      "power_w": 150,
       "buffer_capacity": 3
     },
     {
@@ -26,18 +26,18 @@
     {
       "station_id": 4,
       "system_type": 1,
-      "power_w": 500,
+      "power_w": 400,
       "buffer_capacity": 3
     },
     {
       "station_id": 5,
       "system_type": 1,
-      "power_w": 400,
+      "power_w": 300,
       "buffer_capacity": 3
     }
   ],
   "ot_tolerance_percent": 10,
   "number_of_workpieces": 75,
   "random_seed": 123,
-  "workpiece_release_interval_minutes": 15.0
+  "workpiece_release_interval_minutes": 10.0
 }

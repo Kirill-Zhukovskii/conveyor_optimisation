@@ -11,7 +11,7 @@ def apply_optimized_schedule(workpieces: list[Workpiece], path: str | Path,
         reader = csv.DictReader(handle)
         required = {
             "backlog_position", "workpiece_id", "type_id", "planned_feed_time",
-            "production_station", "production_start",
+            "production_station",
         }
         if not reader.fieldnames or not required.issubset(reader.fieldnames):
             raise ValueError("optimized schedule CSV has missing columns")
@@ -37,7 +37,8 @@ def apply_optimized_schedule(workpieces: list[Workpiece], path: str | Path,
             raise ValueError(f"unknown production station {station_id} for {workpiece.id}")
         workpiece.release_time = float(row["planned_feed_time"])
         workpiece.assigned_station_id = station_id
-        workpiece.planned_start_time = float(row["production_start"])
+        forecast = row.get("production_start")
+        workpiece.planned_start_time = float(forecast) if forecast else None
         ordered.append((int(row["backlog_position"]), workpiece))
     return [workpiece for _, workpiece in sorted(ordered)]
 

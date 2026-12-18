@@ -82,17 +82,16 @@ def _bid(line: BaselinePhysicalEngine, index: int, target: Incoming,
     if not machine.can_accept():
         return Proposal(sid, buffered, reason="My buffer is full.")
 
-    # Forecast completion in FIFO order, including scheduled starts and
-    # earlier pieces already routed to this station but still on the belt.
+    # Forecast immediate FIFO service, including earlier inbound pieces.
     ready = line.time + machine.remaining_minutes
     for piece in machine.queue:
-        ready = max(ready, piece.planned_start_time or 0) + config.processing_minutes(piece.energy_wh)
+        ready += config.processing_minutes(piece.energy_wh)
     for entry in incoming:
         piece = entry.piece
         if entry is not target and piece.destination != sid:
             continue
         travel = entry.arrival + sum(_travel(s) for s in line.stations[entry.stage + 1:index + 1])
-        ready = max(ready, line.time + travel, piece.planned_start_time or 0)
+        ready = max(ready, line.time + travel)
         ready += config.processing_minutes(piece.energy_wh)
         if entry is target:
             break

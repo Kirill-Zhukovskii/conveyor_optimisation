@@ -9,12 +9,13 @@ WORKPIECE_SIZE = 10
 CONVEYOR_WIDTH = 100
 CONVEYOR_HEIGHT = 20
 WORKPIECE_GAP = 3
+DEFAULT_SPEED = 20.0
 
 
 class Conveyor:
     """One 100 x 20 conveyor with collision-safe one-dimensional movement."""
 
-    def __init__(self, speed: float = 20.0) -> None:
+    def __init__(self, speed: float = DEFAULT_SPEED) -> None:
         self.speed = speed  # model units per simulated minute
         self.items: list[ConveyorItem] = []
 

@@ -2,7 +2,8 @@
 
 The default simulation runs 75 Type 1 workpieces of 100 Wh through five conveyors.
 Each sorter feeds a three-place FIFO buffer and a production station.
-The feeder releases a piece every four minutes so the baseline uses all five stations.
+The supplied backlog makes a new piece available every four minutes. The
+feeder also enforces the minimum spacing in `config.json`, currently 15 minutes.
 
 | Station | Power | Processing time per piece | Color |
 |---|---:|---:|---|
@@ -67,7 +68,8 @@ In baseline mode, agents bid on the next compatible unassigned piece.
 With an IT plan, they bid on the next eligible piece destined for the
 delayed station. A bidder must be compatible, running or idle, and have
 buffer space. Its estimate includes release time, nominal travel, current
-work, queued work, earlier assigned arrivals and planned start times.
+work, queued work and earlier assigned arrivals. A station starts the next
+piece as soon as it arrives and the machine is free, even after reassignment.
 Future blockages can change actual completion times.
 
 The shortest estimated time wins, with lower station ID breaking ties.
@@ -86,6 +88,11 @@ Run the following commands in order.
 ```
 
 The optimizer writes `optimized_backlog.csv` and `optimized_summary.json`.
+It chooses the release time and destination of each piece. The station
+starts its FIFO head immediately when free. To shift processing to a
+cheaper tariff, the optimizer must adjust releases or assignments.
+`production_start` and `production_finish` are forecasts for comparison.
+The simulator can also load a schedule without those two columns.
 See [the CP-SAT model](CP_SAT_MODEL.md) for the formulation. A separate
 `--schedule-file` is also supported. Uncheck **OT level** to execute the
 IT schedule without agent intervention.
@@ -95,8 +102,9 @@ IT schedule without agent intervention.
 Both programs read `config.json` and `backlog.csv` by default. The synthetic
 tariff in `data/demo_prices.csv` changes every three hours, starting at
 midnight. Prices in cents per kWh are 6, 42, 4, 30, 3, 38, 5 and 2.
-The final price stays in effect beyond 24 hours. The optimizer still uses
-15-minute scheduling slots. The original `electricity_prices.csv` is
+The final price stays in effect beyond 24 hours. The optimizer uses a
+15-minute grid for departures and price samples by default. Predicted
+transport and processing can end between slots. The original `electricity_prices.csv` is
 available by setting `electricity.price_file` in the configuration.
 
 Use `--config` to select another configuration. Backlog generation is

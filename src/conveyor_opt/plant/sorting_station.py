@@ -40,7 +40,7 @@ class SortingStation:
         if self.transfer is None or self.workpiece is None:
             return None
         self.transfer.progress = min(1.0, self.transfer.progress + dt_minutes / TRANSFER_MINUTES)
-        if self.transfer.progress < 1.0:
+        if self.transfer.progress < 1.0 - 1e-9:
             return None
         result = (self.workpiece, self.transfer.direction)
         self.workpiece = None

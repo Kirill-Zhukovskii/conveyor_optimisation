@@ -17,6 +17,9 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from conveyor_opt.backlog_csv import load_backlog_csv
 from conveyor_opt.config_loader import load_config, resolve_config_path
+from conveyor_opt.plant.conveyor import CONVEYOR_WIDTH, DEFAULT_SPEED, WORKPIECE_SIZE
+from conveyor_opt.plant.power_station import MAX_BUFFER_CAPACITY
+from conveyor_opt.plant.sorting_station import TRANSFER_MINUTES
 from conveyor_opt.simulation.price_schedule import PriceSchedule
 
 
@@ -49,14 +52,14 @@ def load_inputs(config_path: Path, prices_path: Path | None, backlog_path: Path,
 
     stations = []
     for index, station in enumerate(config.power_stations):
-        # One belt plus sorter takes about 5.1 minutes per line stage.
-        travel_minutes = (index + 1) * 5.1
+        travel_minutes = (index + 1) * ((CONVEYOR_WIDTH - WORKPIECE_SIZE) / DEFAULT_SPEED
+                                        + TRANSFER_MINUTES)
         stations.append({
             "id": station.station_id,
             "type": station.system_type,
             "power": station.power_w,
-            "capacity": station.buffer_capacity,
-            "travel": math.ceil(travel_minutes / slot_minutes),
+            "capacity": min(station.buffer_capacity, MAX_BUFFER_CAPACITY),
+            "travel": travel_minutes / slot_minutes,
         })
     return config, stations, workpieces, prices, beginning, horizon
 
@@ -67,15 +70,15 @@ def processing_slots(energy_wh: float, power_w: float,
     return max(1, math.ceil(energy_wh / energy_per_slot_wh - 1e-10))
 
 
-def production_cost(energy_wh: float, power_w: float, start: int,
-                    duration: int, prices: list[float],
+def production_cost(energy_wh: float, power_w: float, start: float,
+                    duration: float, prices: list[float],
                     slot_minutes: int) -> float:
-    """Cost a job exactly, including a partially used final time slot."""
+    """Charge the energy consumed in each tariff slot, including partial slots."""
     remaining_wh = energy_wh
-    slot_energy_wh = power_w * slot_minutes / 60.0
     cost = 0.0
-    for slot in range(start, start + duration):
-        used_wh = min(remaining_wh, slot_energy_wh)
+    for slot in range(math.floor(start), math.ceil(start + duration - 1e-10)):
+        overlap = min(slot + 1, start + duration) - max(slot, start)
+        used_wh = min(remaining_wh, power_w * slot_minutes * overlap / 60)
         cost += used_wh / 1000.0 * prices[slot]
         remaining_wh -= used_wh
     return cost
@@ -83,144 +86,99 @@ def production_cost(energy_wh: float, power_w: float, start: int,
 
 def solve_cpsat(config, workpieces, stations, prices, horizon, slot_minutes,
                 seconds, workers, relative_gap):
-    """Build and solve the station-assignment and departure-time model."""
+    """Choose only departures and destinations. Derive each FIFO service time."""
     from ortools.sat.python import cp_model
 
     model = cp_model.CpModel()
-    gap = max(1, math.ceil(
-        config.workpiece_release_interval_minutes / slot_minutes
-    ))
-
+    gap = max(1, math.ceil(config.workpiece_release_interval_minutes / slot_minutes))
     departures = []
-    assignment_vars: dict[tuple[int, int], object] = {}
-    start_vars: dict[tuple[int, int], object] = {}
-    durations: dict[tuple[int, int], int] = {}
-    process_intervals: list[list[object]] = [[] for _ in stations]
-    queue_intervals: list[list[object]] = [[] for _ in stations]
     selected_costs = []
-    actual_costs: dict[tuple[int, int], list[float]] = {}
+    assignments = {}
+    starts = {}
+    available = [0] * len(stations)
+    queues = [[] for _ in stations]
 
-    for job, workpiece in enumerate(workpieces):
-        earliest = math.ceil(workpiece.release_time / slot_minutes)
-        deadline = min(horizon, math.floor(workpiece.deadline / slot_minutes))
-        if earliest >= deadline:
-            raise RuntimeError(
-                f"{workpiece.id} has no time after its earliest departure"
-            )
-        departure = model.new_int_var(earliest, deadline - 1, f"departure_{job}")
+    # Every arrival at a station has the same transport offset. Subtract it
+    # from that station's clock so fractional travel never needs rounding.
+    # The GCD gives the coarsest exact grid for departures and service there.
+    units = []
+    for station in stations:
+        durations = [processing_slots(w.energy_wh, station["power"], 1)
+                     for w in workpieces if w.type_id == station["type"]]
+        units.append(math.gcd(slot_minutes, *durations))
+
+    for job, piece in enumerate(workpieces):
+        earliest = math.ceil(piece.release_time / slot_minutes)
+        deadline = min(horizon * slot_minutes, piece.deadline)
+        latest = math.floor(deadline / slot_minutes)
+        if earliest > latest:
+            raise RuntimeError(f"{piece.id} has no time after its earliest departure")
+        departure = model.new_int_var(earliest, latest, f"departure_{job}")
+        if departures:
+            model.add(departure >= departures[-1] + gap)
         departures.append(departure)
 
         compatible = []
-        for station_index, station in enumerate(stations):
-            # The physical sorter may only send a detected type to a station
-            # configured for that same type.
-            if station["type"] != workpiece.type_id:
+        for j, station in enumerate(stations):
+            if station["type"] != piece.type_id:
                 continue
-            duration = processing_slots(
-                workpiece.energy_wh, station["power"], slot_minutes
-            )
-            latest_start = deadline - duration
-            if earliest + station["travel"] > latest_start:
+            unit = units[j]
+            duration = processing_slots(piece.energy_wh, station["power"], 1) // unit
+            travel = station["travel"] * slot_minutes
+            last_start = math.floor((deadline - travel) / unit + 1e-9) - duration
+            arrival = departure * (slot_minutes // unit)
+            if earliest * (slot_minutes // unit) > last_start:
                 continue
 
-            assigned = model.new_bool_var(f"assign_{job}_{station_index}")
-            start = model.new_int_var(
-                0, latest_start, f"production_start_{job}_{station_index}"
-            )
-            wait = model.new_int_var(0, horizon, f"queue_wait_{job}_{station_index}")
-            assignment_vars[job, station_index] = assigned
-            start_vars[job, station_index] = start
-            durations[job, station_index] = duration
+            tag = f"{job}_{j}"
+            assigned = model.new_bool_var(f"assign_{tag}")
             compatible.append(assigned)
+            assignments[job, j] = assigned
+            limit = horizon * slot_minutes // unit
+            start = model.new_int_var(0, limit, f"start_{tag}")
+            model.add_max_equality(start, [arrival, available[j]])
+            model.add(start <= last_start).only_enforce_if(assigned)
+            starts[job, j] = start
 
-            arrival = departure + station["travel"]
-            model.add(start >= arrival).only_enforce_if(assigned)
-            model.add(wait == start - arrival).only_enforce_if(assigned)
+            # Carry the last assigned finish forward across skipped pieces.
+            # This enforces FIFO and prevents overlapping machine use.
+            after = model.new_int_var(0, limit, f"available_{tag}")
+            model.add(after == start + duration).only_enforce_if(assigned)
+            model.add(after == available[j]).only_enforce_if(assigned.Not())
+            available[j] = after
 
-            process_intervals[station_index].append(
-                model.new_optional_fixed_size_interval_var(
-                    start, duration, assigned,
-                    f"processing_{job}_{station_index}",
-                )
-            )
-            queue_intervals[station_index].append(
-                model.new_optional_interval_var(
-                    arrival, wait, start, assigned,
-                    f"queue_{job}_{station_index}",
-                )
-            )
+            wait = model.new_int_var(0, limit, f"wait_{tag}")
+            model.add(wait == start - arrival)
+            queues[j].append(model.new_optional_interval_var(
+                arrival, wait, start, assigned, f"queue_{tag}"
+            ))
 
-            costs = [
-                production_cost(
-                    workpiece.energy_wh, station["power"], time, duration,
-                    prices, slot_minutes,
-                )
-                for time in range(latest_start + 1)
+            # Index zero contributes no cost for an unselected station.
+            costs = [0] + [
+                round(COST_SCALE * production_cost(
+                    piece.energy_wh, station["power"], (t * unit + travel) / slot_minutes,
+                    duration * unit / slot_minutes, prices, slot_minutes
+                )) for t in range(last_start + 1)
             ]
-            scaled_costs = [round(cost * COST_SCALE) for cost in costs]
-            lookup_cost = model.new_int_var(
-                min(scaled_costs), max(scaled_costs),
-                f"price_lookup_{job}_{station_index}",
-            )
-            model.add_element(start, scaled_costs, lookup_cost)
-            selected_cost = model.new_int_var(
-                0, max(scaled_costs), f"selected_cost_{job}_{station_index}"
-            )
-            model.add(selected_cost == lookup_cost).only_enforce_if(assigned)
-            model.add(selected_cost == 0).only_enforce_if(assigned.Not())
-            selected_costs.append(selected_cost)
-            actual_costs[job, station_index] = costs
+            index = model.new_int_var(0, last_start + 1, f"cost_index_{tag}")
+            model.add(index == start + 1).only_enforce_if(assigned)
+            model.add(index == 0).only_enforce_if(assigned.Not())
+            cost = model.new_int_var(0, max(costs), f"cost_{tag}")
+            model.add_element(index, costs, cost)
+            selected_costs.append(cost)
 
         if not compatible:
-            raise RuntimeError(
-                f"No compatible station can finish {workpiece.id} before its deadline"
-            )
+            raise RuntimeError(f"No compatible station can finish {piece.id} before its deadline")
         model.add_exactly_one(compatible)
 
-    # Workpieces cannot overtake one another on the conveyor or inside a
-    # station's FIFO queue. If two backlog pieces use the same station, the
-    # earlier piece must finish before the later piece can start. Without this
-    # constraint CP-SAT may choose a cheaper but physically impossible reverse
-    # processing order; the earlier piece then blocks the real queue/sorter.
-    for station_index in range(len(stations)):
-        compatible_jobs = [
-            job for job in range(len(workpieces))
-            if (job, station_index) in assignment_vars
-        ]
-        for earlier_position, earlier_job in enumerate(compatible_jobs):
-            for later_job in compatible_jobs[earlier_position + 1:]:
-                model.add(
-                    start_vars[earlier_job, station_index]
-                    + durations[earlier_job, station_index]
-                    <= start_vars[later_job, station_index]
-                ).only_enforce_if([
-                    assignment_vars[earlier_job, station_index],
-                    assignment_vars[later_job, station_index],
-                ])
+    for station, intervals in zip(stations, queues):
+        if intervals:
+            model.add_cumulative(intervals, [1] * len(intervals), station["capacity"])
 
-    # FIFO conveyor: preserve backlog order and physical feed spacing.
-    for previous, following in zip(departures, departures[1:]):
-        model.add(following >= previous + gap)
-
-    # Each station processes one piece at a time. Its waiting queue may contain
-    # no more than the configured number of pieces.
-    for station_index, station in enumerate(stations):
-        if process_intervals[station_index]:
-            model.add_no_overlap(process_intervals[station_index])
-        if queue_intervals[station_index]:
-            model.add_cumulative(
-                queue_intervals[station_index],
-                [1] * len(queue_intervals[station_index]),
-                station["capacity"],
-            )
-
-    makespan = model.new_int_var(0, horizon, "last_departure")
-    model.add_max_equality(makespan, departures)
-    # Electricity cost is primary. Earlier departures/makespan break ties.
+    # Electricity cost first, then earlier releases (FIFO makes the last
+    # departure the maximum). There is no independent start-time decision.
     tie_bound = (len(workpieces) + 1) * horizon + 1
-    model.minimize(
-        sum(selected_costs) * tie_bound + sum(departures) + makespan
-    )
+    model.minimize(sum(selected_costs) * tie_bound + sum(departures) + departures[-1])
 
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = seconds
@@ -239,20 +197,20 @@ def solve_cpsat(config, workpieces, stations, prices, horizon, slot_minutes,
     selected = []
     for job, workpiece in enumerate(workpieces):
         for station_index, station in enumerate(stations):
-            assigned = assignment_vars.get((job, station_index))
+            assigned = assignments.get((job, station_index))
             if assigned is None or not solver.boolean_value(assigned):
                 continue
-            start = solver.value(start_vars[job, station_index])
-            duration = processing_slots(
-                workpiece.energy_wh, station["power"], slot_minutes
-            )
+            local_start = solver.value(starts[job, station_index]) * units[station_index]
+            start = local_start / slot_minutes + station["travel"]
+            duration = processing_slots(workpiece.energy_wh, station["power"], 1) / slot_minutes
             selected.append({
                 "job": job,
                 "station": station_index,
                 "departure": solver.value(departures[job]),
                 "start": start,
                 "duration": duration,
-                "cost": actual_costs[job, station_index][start],
+                "cost": production_cost(workpiece.energy_wh, station["power"], start,
+                                        duration, prices, slot_minutes),
             })
             break
     return selected, label
@@ -295,10 +253,8 @@ def save_outputs(workpieces, stations, selected, beginning, slot_minutes,
             "release_time": departure_minutes,
             "planned_feed_time": departure_minutes,
             "production_station": stations[choice["station"]]["id"],
-            "production_start": choice["start"] * slot_minutes,
-            "production_finish": (
-                choice["start"] + choice["duration"]
-            ) * slot_minutes,
+            "production_start": round(choice["start"] * slot_minutes, 6),
+            "production_finish": round((choice["start"] + choice["duration"]) * slot_minutes, 6),
             "deadline": workpiece.deadline,
             "status": workpiece.status.value,
             "estimated_electricity_cost": f"{choice['cost']:.8f}",
