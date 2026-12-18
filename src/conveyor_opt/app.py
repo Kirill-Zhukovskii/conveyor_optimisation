@@ -66,9 +66,10 @@ async def run_session(args, backlog_file, external):
     if address.scheme != "opc.tcp" or not address.hostname or not address.port:
         raise ValueError("Provide an OPC UA endpoint such as " + DEFAULT_ENDPOINT)
     server = OpcUaServer(args.endpoint)
-    async with server.serve(engine):
+    app = PygameApp(engine, server=server)
+    async with server.serve(engine, paused=app.paused):
         print(f"OPC UA server listening at {args.endpoint} (namespace {server.namespace})")
-        return await PygameApp(engine, server=server).run()
+        return await app.run()
 
 
 def main(argv: list[str] | None = None) -> int:

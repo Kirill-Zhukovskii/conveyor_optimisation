@@ -182,7 +182,7 @@ class BaselinePhysicalEngine:
         self._start_ready_stations(step_end)
         for index, station in enumerate(self.stations):
             next_station = self.stations[index + 1] if index + 1 < len(self.stations) else None
-            station.apply_command(station.evaluate_controller(next_station))
+            station.apply_command(station.evaluate_controller(next_station, step_end))
         self.time = step_end
         if self.ot_enabled:
             self._check_overruns()

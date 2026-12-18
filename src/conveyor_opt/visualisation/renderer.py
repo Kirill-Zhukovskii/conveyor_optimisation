@@ -32,6 +32,7 @@ class ConveyorLineRenderer:
         self.font = pg.font.SysFont("consolas", 14)
         self.small = pg.font.SysFont("consolas", 10)
         self.title = pg.font.SysFont("consolas", 20, bold=True)
+        self.control_font = pg.font.SysFont("consolas", 16, bold=True)
         self.buttons = {}
         self.station_colours = {}
 
@@ -47,18 +48,40 @@ class ConveyorLineRenderer:
         self.text(surface, label, rect.centerx - self.small.size(label)[0] // 2,
                   y + 4, self.small, TEXT if enabled else MUTED)
 
+    def line_button(self, surface, name, rect):
+        pg = self.pg
+        self.buttons[name] = rect
+        hover = rect.collidepoint(pg.mouse.get_pos())
+        pg.draw.rect(surface, QUEUE, rect, border_radius=5)
+        pg.draw.rect(surface, TEXT if hover else EDGE, rect, 2 if hover else 1, border_radius=5)
+        label = self.control_font.render(name.capitalize(), True, TEXT)
+        pos = label.get_rect(center=rect.center)
+        if name != "reset":
+            pos.x += 10
+            x, y = pos.left - 19, rect.centery
+            if name == "resume":
+                pg.draw.polygon(surface, TEXT, [(x, y - 7), (x + 11, y), (x, y + 7)])
+            else:
+                for dx in (0, 7):
+                    pg.draw.rect(surface, TEXT, (x + dx, y - 7, 4, 14))
+        surface.blit(label, pos)
+
     def draw_controls(self, surface, engine, paused):
-        box = self.pg.Rect(616, 16, 14, 14)
+        left = 580
+        box = self.pg.Rect(left, 16, 14, 14)
         self.pg.draw.rect(surface, EDGE, box, 1)
         if engine.ot_enabled:
-            self.pg.draw.lines(surface, TRUE_LIGHT, False, [(619, 23), (622, 26), (627, 19)], 2)
-        self.text(surface, "OT level", 637, 15, self.font)
+            self.pg.draw.lines(surface, TRUE_LIGHT, False,
+                               [(left + 3, 23), (left + 6, 26), (left + 11, 19)], 2)
+        self.text(surface, "OT level", left + 21, 15, self.font)
         if not engine.awaiting_review:
-            self.buttons["ot"] = self.pg.Rect(616, 14, 94, 20)
-            self.button(surface, "pause", "Resume line" if paused else "Pause line", 616, 41, 88)
-        else:
-            self.button(surface, "continue", "Continue line", 616, 41, 88)
-        self.button(surface, "reset", "Reset", 710, 41, 52)
+            self.buttons["ot"] = self.pg.Rect(left, 14, 94, 20)
+        width = min(280, self.chart_x - left - 16)
+        primary = self.pg.Rect(left, 40, width * 55 // 100, 40)
+        reset = self.pg.Rect(primary.right + 8, 40, width - primary.width - 8, 40)
+        action = "resume" if paused or engine.awaiting_review else "pause"
+        self.line_button(surface, action, primary)
+        self.line_button(surface, "reset", reset)
         for index, station in enumerate(engine.stations):
             machine = station.power_station
             x = self.FIRST_X + index * self.PITCH + CONVEYOR_WIDTH + SORTER_SIZE // 2
@@ -88,7 +111,7 @@ class ConveyorLineRenderer:
         result = (f"{n.target_id} assigned to Station {n.winner} (fastest offer)."
                   if n.winner is not None else "No available alternative. Keep the existing route.")
         self.text(surface, result, 126, 378, self.font, TRUE_LIGHT if n.winner is not None else MUTED)
-        self.text(surface, "SPACE to continue the line. Resume the paused station separately.",
+        self.text(surface, "Click Resume or press SPACE to continue. Resume the paused station separately.",
                   126, 399, self.small, MUTED)
 
     def draw(self, surface, engine, paused: bool, speed: float) -> None:
@@ -100,11 +123,7 @@ class ConveyorLineRenderer:
         surface.fill(BACKGROUND)
         mode_name = engine.routing_mode.value.capitalize()
         self.text(surface, f"{mode_name} conveyor controller", 18, 14, self.title)
-        clock = f"{engine.time:7.1f} min"
-        if self.endpoint:
-            hours, remainder = divmod(int(engine.time * 60), 3600)
-            clock = f"{hours:02}:{remainder // 60:02}:{remainder % 60:02}"
-        self.text(surface, f"Time {clock}   Speed {speed:g}x   "
+        self.text(surface, f"Time {engine.time:7.2f} min   Speed {speed:g} min/s   "
                            f"{'PAUSED' if paused or engine.awaiting_review else 'RUNNING'}", 18, 44, self.font)
         meter = engine.power_meter
         displayed_price = meter.price_per_kwh * meter.price_schedule.display_multiplier
@@ -113,12 +132,10 @@ class ConveyorLineRenderer:
         self.text(surface, f"Price {displayed_price:.3f} {meter.price_schedule.display_unit}",
                   435, 48, self.small)
         self.text(surface, f"Cost {meter.electricity_cost:.5f}", 435, 62, self.small)
-        controls = "SPACE pause/resume   R reset   ESC exit run"
+        controls = "SPACE pause/resume   R reset   ESC exit run   N step   +/- speed"
         if self.endpoint:
-            self.text(surface, f"OPC UA   {self.endpoint}   REAL TIME", 18, 82,
+            self.text(surface, f"OPC UA   {self.endpoint}", 18, 82,
                       self.small, TRUE_LIGHT)
-        else:
-            controls += "   N step   +/- speed"
         self.text(surface, controls, 18, 66, self.small, MUTED)
         self.draw_backlog(surface, engine)
         for index, station in enumerate(engine.stations):
@@ -251,8 +268,7 @@ class ConveyorLineRenderer:
         price_rect = self.pg.Rect(panel.x + 42, panel.y + 190, 265, 70)
         cost_rect = self.pg.Rect(panel.x + 42, panel.y + 300, 265, 70)
         max_power = max(1.0, sum(station.config.power_w for station in engine.stations))
-        # A full real-time run has hundreds of thousands of samples. Bound
-        # both axis calculations and drawing by the graph's pixel width.
+        # Bound both axis calculations and drawing by the graph's pixel width.
         history = engine.power_meter.readings
         readings = history[::max(1, len(history) // power_rect.width)]
         if readings and readings[-1] is not history[-1]:
@@ -291,7 +307,7 @@ class ConveyorLineRenderer:
                   price_rect.bottom - 6, self.small, MUTED)
         self.text(surface, f"{min_cost:.3f}", cost_rect.x - 38,
                   cost_rect.bottom - 6, self.small, MUTED)
-        self.text(surface, f"{engine.time:.1f} min", cost_rect.right - 58,
+        self.text(surface, f"{engine.time:.2f} min", cost_rect.right - 72,
                   cost_rect.bottom + 8, self.small, MUTED)
         self.text(surface, "Power", panel.x + 42, panel.y + 395,
                   self.small, (67, 201, 255))

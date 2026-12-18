@@ -27,6 +27,13 @@ from conveyor_opt.visualisation.start_menu import StartMenu
 
 
 class ControllerTests(unittest.TestCase):
+    def test_controller_receives_time_at_sorter_arrival(self):
+        engine = create_line([Workpiece("wp", 1, 100)], [StationConfig(1, 100)])
+        controller = engine.stations[0].controller
+        with patch.object(controller, "decide", wraps=controller.decide) as decide:
+            engine.step(5.5)
+        self.assertEqual(decide.call_args.args[0].time_minutes, 5.5)
+
     def test_controller_selection_is_independent_of_schedule(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "custom.csv"
@@ -117,13 +124,45 @@ class ControllerTests(unittest.TestCase):
                     engine.step(0.05)
                     await server.exchange(engine, False)
 
-                engine.step(7)
-                await server.exchange(engine, False)
+                line_time = client.get_node(ua.NodeId("Conveyor.TimeMinutes", ns))
+                paused = client.get_node(ua.NodeId("Conveyor.Paused", ns))
+                self.assertTrue(await paused.read_value())
+                app = PygameApp(engine, server=server)
+                local = PygameApp(create_line([Workpiece("wp1", 1, 100)], [StationConfig(1, 100)]))
+                for session in (local, app):
+                    await session.advance_frame(0.1)
+                    self.assertTrue(session.paused)
+                    self.assertEqual(session.engine.time, 0.0)
+                    session.action("resume")
+                    for _ in range(10):
+                        await session.advance_frame(0.1)
+                    self.assertEqual(session.engine.time, 5.0)
+                    session.action("faster")
+                    await session.advance_frame(0.1)
+                    self.assertEqual(session.engine.time, 6.0)
+                    session.action("pause")
+                    await session.advance_frame(0.1)
+                    self.assertEqual(session.engine.time, 6.0)
+                    session.action("step")
+                    await session.advance_frame(0.1)
+                    self.assertEqual(session.engine.time, 6.1)
+                    session.action("slower")
+                    session.action("resume")
+                    await session.advance_frame(0.1)
+                    self.assertEqual(session.engine.time, 6.6)
+                self.assertFalse(await paused.read_value())
+                self.assertEqual(await line_time.read_value(), 6.6)
+                self.assertEqual(await node(2, "TimeMinutes").read_value(), 6.6)
+                with self.assertRaises(ua.UaStatusCodeError):
+                    await node(1, "TimeMinutes").write_value(100.0)
                 self.assertEqual(await node(1, "WorkpieceID").read_value(), "wp1")
                 with self.assertRaises(ua.UaStatusCodeError):
                     await node(1, "SensorActive").write_value(False)
                 first = await node(1, "RequestID").read_value()
                 self.assertGreater(first, 0)
+                await app.advance_frame(0.08)
+                self.assertEqual(await node(1, "TimeMinutes").read_value(), 7.0)
+                self.assertEqual(await node(1, "RequestID").read_value(), first)
                 await submit(1, first, move=True, push=True)
                 self.assertFalse(engine.stations[0].sorter.is_busy)
                 self.assertEqual(await node(1, "AckID").read_value(), first)
@@ -144,7 +183,12 @@ class ControllerTests(unittest.TestCase):
                 engine.step(1)
                 await server.exchange(engine, False)
                 self.assertEqual(await node(2, "ProcessingID").read_value(), "wp1")
-                engine.reset()
+                app.action("reset")
+                await app.advance_frame(0.1)
+                self.assertTrue(await paused.read_value())
+                self.assertEqual(await line_time.read_value(), 0.0)
+                self.assertEqual(await node(1, "TimeMinutes").read_value(), 0.0)
+                app.action("resume")
                 engine.step(7)
                 await server.exchange(engine, False)
                 engine.step(1)

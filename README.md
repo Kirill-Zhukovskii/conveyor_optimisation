@@ -30,12 +30,13 @@ From the project directory in PowerShell, with the virtual environment installed
 The startup menu lets you select the original backlog, the optimized backlog,
 or a custom CSV by browsing or dropping the file. The simulator detects the
 assignment columns automatically. Choose a controller and click **Start simulation**.
+Both modes open paused at minute zero. Click **Resume** or press **Space** to start.
 Press **Esc** during a run to return to the menu. Closing the window exits.
 
 - **Built-in Python** runs the existing routing controller at adjustable speed.
   The baseline sends each piece to the first matching station with space.
   The same `RoutingController.decide` method honors IT and OT assignments.
-- **Real-time OPC UA** runs one simulation second per wall-clock second.
+- **External OPC UA** uses the same minute-based clock as built-in Python.
   Python hosts the server at `opc.tcp://127.0.0.1:4840/conveyor/`.
   The sorter holds the piece until an external client sends a command.
   Read the [OPC UA connection guide](OPC_UA.md) for node names, types and a test.
@@ -53,22 +54,26 @@ color immediately. The workpiece keeps its original type throughout.
 
 Use **backlog.csv** and **Built-in Python** for this walkthrough.
 
-1. Leave **OT level** checked. Wait until Station 1 starts WP001.
+1. Leave **OT level** checked. Click **Resume** and wait until Station 1 starts WP001.
 2. Click **Pause station** on Station 1. Its processing and power use stop.
    The rest of the line and the simulation clock keep running.
 3. At six minutes of lost processing time, the projected delay reaches 10%
    of WP001's nominal duration. The simulation freezes for review. The
    agents show their buffer loads, estimated time to completion and award.
-4. Click **Continue line** to follow the workpiece in the winning station's
+4. Click **Resume** to follow the workpiece in the winning station's
    color. Click **Resume station** separately to finish WP001.
-5. Uncheck **OT level**, click **Reset** and try the same pause again.
+5. Uncheck **OT level**, click **Reset**, then **Resume** and try the same pause again.
    There will be no bidding or automatic pause. Reset clears previous
    awards and restores the original backlog while preserving the checkbox.
 
-**Pause line** freezes the whole simulation without creating a delay.
-Space pauses or continues the line and R resets. In built-in mode,
-N advances one step while paused and + or - changes speed. Exiting a run writes the power
-readings to `power_log.csv`.
+The default speed is 5 simulated minutes per wall-clock second. Use **+** and
+**-** to select 1, 2, 5, 10 or 20 min/s. **Space** switches between **Pause**
+and **Resume**. **N** advances 0.1 simulated minute while paused. **Reset**
+or **R** restores the plant and pauses the clock at zero.
+The current elapsed time is available to controllers as
+`SensorState.time_minutes` and over OPC UA as `Conveyor.TimeMinutes` and
+`Conveyor.Station<N>.TimeMinutes`. Exiting a run writes the power readings
+to `power_log.csv`.
 
 ### How bids work
 

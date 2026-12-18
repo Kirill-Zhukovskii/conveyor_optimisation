@@ -26,6 +26,7 @@ def _station_values(station, state, destination):
     controller = station.controller
     return {
         "StationID": state.station_id,
+        "TimeMinutes": state.time_minutes,
         "SystemType": station.config.system_type,
         "PowerW": float(station.config.power_w),
         "SensorActive": state.workpiece_id is not None,
@@ -78,7 +79,7 @@ class OpcUaServer:
                 self._published[key] = value
 
     @asynccontextmanager
-    async def serve(self, engine):
+    async def serve(self, engine, *, paused=True):
         # Built-in control remains usable without the optional OPC UA package.
         from asyncua import Server, ua
 
@@ -92,7 +93,7 @@ class OpcUaServer:
         ns = self.namespace = await server.register_namespace(NAMESPACE)
         root = await server.nodes.objects.add_object(
             ua.NodeId("Conveyor", ns), ua.QualifiedName("Conveyor", ns))
-        await self._add_variables(root, "Conveyor", _line_values(engine, False))
+        await self._add_variables(root, "Conveyor", _line_values(engine, paused))
         for index, station in enumerate(engine.stations):
             if not isinstance(station.controller, OpcUaController):
                 raise ValueError("OPC UA mode requires external station controllers")
@@ -100,11 +101,11 @@ class OpcUaServer:
             prefix = f"Conveyor.{name}"
             folder = await root.add_object(ua.NodeId(prefix, ns), ua.QualifiedName(name, ns))
             following = engine.stations[index + 1] if not station.is_last else None
-            state = station.sensors(following)
+            state = station.sensors(following, engine.time)
             await self._add_variables(folder, prefix, _station_values(station, state, None))
             await self._add_variables(folder, prefix, COMMANDS, writable=True)
         async with server:
-            await self.exchange(engine, False)
+            await self.exchange(engine, paused)
             yield self
 
     async def exchange(self, engine, paused):
@@ -114,7 +115,7 @@ class OpcUaServer:
         enabled = not line["Paused"] and not line["Finished"]
         for index, station in enumerate(engine.stations):
             following = engine.stations[index + 1] if not station.is_last else None
-            state = station.sensors(following)
+            state = station.sensors(following, engine.time)
             piece = station.sorter.workpiece
             destination = piece.destination if piece else None
             controller = station.controller

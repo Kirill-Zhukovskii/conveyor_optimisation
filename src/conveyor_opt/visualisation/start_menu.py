@@ -1,4 +1,4 @@
-"""Launch a CSV backlog with either local routing or a real-time OPC UA server."""
+"""Launch a CSV backlog with either local routing or an OPC UA server."""
 from pathlib import Path
 import textwrap
 
@@ -72,10 +72,10 @@ class StartMenu:
         label(path if len(path) <= 88 else "..." + path[-85:], 24, 146, MUTED, self.small)
         label("ROUTING CONTROLLER", 24, 188, MUTED)
         button("builtin", "Built-in Python", 24, 213, 340, not self.external)
-        button("opcua", "Real-time OPC UA", 376, 213, 340, self.external)
+        button("opcua", "External OPC UA", 376, 213, 340, self.external)
         if self.external:
             label(self.endpoint, 24, 264, TRUE_LIGHT)
-            label("External client controls each sorter. One simulated second per second.", 24, 291,
+            label("External client controls each sorter. Simulation speed is adjustable.", 24, 291,
                   MUTED, self.small)
         else:
             label("Python controls each sorter. Simulation speed is adjustable.", 24, 264)
@@ -86,7 +86,8 @@ class StartMenu:
             for i, line in enumerate(textwrap.wrap(self.error, 62)[:4]):
                 label(line, 24, 329 + i * 18, (255, 142, 128), self.small)
         else:
-            label("Enter   Start       Esc   Quit", 24, 356, MUTED, self.small)
+            label("The line opens paused. Press Space to resume.", 24, 344, TEXT, self.small)
+            label("Enter   Start       Esc   Quit", 24, 366, MUTED, self.small)
 
     def choose(self):
         import pygame as pg

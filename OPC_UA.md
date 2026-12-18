@@ -1,6 +1,6 @@
 # Connecting a routing controller
 
-Start `main.py`, select **backlog.csv**, select **Real-time OPC UA**, and click
+Start `main.py`, select **backlog.csv**, select **External OPC UA**, and click
 **Start simulation**. The simulator hosts the server. Your other application
 acts as the client. No separate Python server process is needed.
 
@@ -25,10 +25,21 @@ are configured by this project.
 
 ## First test
 
-The simulator runs at wall-clock speed. With the supplied raw backlog the first
-piece leaves at 00:01:00 and reaches the first sorter around **00:05:30**.
-An optimized schedule can release its first piece later. Until then you can
-browse the nodes and verify that `Conveyor.TimeMinutes` advances.
+The server opens with `Conveyor.Paused` true and `Conveyor.TimeMinutes` at zero.
+Connect your client, then click **Resume** or press **Space**. The default
+speed is **5 simulated minutes per wall-clock second**.
+With the supplied raw backlog the first piece leaves at minute 1 and reaches
+the first sorter at minute 5.5, about 1.1 seconds after starting. An optimized
+schedule can release its first piece later. A waiting sorter holds its piece
+until the external controller replies, so you can also connect after arrival.
+
+Use **+** or **-** to adjust the speed between 1 and 20 min/s. Read elapsed
+simulation minutes from `Conveyor.TimeMinutes` or `Conveyor.Station1.TimeMinutes`
+through `Conveyor.Station5.TimeMinutes`. These read-only Double values track
+the same clock as `SensorState.time_minutes` in Python. Pausing the line
+freezes the clock. **N** steps it by 0.1 minute while paused. **Reset** or
+**R** restores the plant and pauses the clock at zero while the server stays
+connected. A station-only pause lets the clock and other stations continue.
 
 1. Monitor `Station1.RequestID`. Wait for a positive value. Check that
    `WorkpieceID` is WP001 and `SensorActive` is true.
@@ -36,8 +47,8 @@ browse the nodes and verify that `Conveyor.TimeMinutes` advances.
    to `ConveyorMove`. Write the observed request number to `CommandID` **last**,
    as an Int32. Use the same station folder for all three writes.
 3. Wait for `AckID` to equal the submitted ID and inspect `CommandResult`.
-   An accepted command starts a transfer. The transfer takes 36 simulated
-   seconds. `TransferBusy` goes false on completion.
+   An accepted command starts a transfer. It takes 0.6 simulated minute
+   (about 120 ms at 5 min/s). `TransferBusy` goes false on completion.
 4. When Station2 has a positive request, write **false** to `ConveyorMove`,
    **true** to `PistonPush`, and the new Station2 request number to
    `Station2.CommandID`. Verify that WP001 appears in `ProcessingID`.
@@ -55,8 +66,10 @@ the simulation clock directly so you do not have to wait for the belts.
 Read `RequestID`, read the inputs, and check that the ID is still the same
 positive number before replying. Set both Boolean outputs for each command.
 Keep them stable until acknowledgment. To wait, leave `CommandID` unchanged.
-The server scans about every 50 ms, and the plant advances every 300 ms.
-Observe the acknowledgment instead of relying on a fixed sleep.
+The server exchanges data once per display frame. The plant advances in
+0.05-minute ticks and may take multiple ticks between scans. Check `AckID`
+and `CommandResult` because a short transfer can finish between client polls.
+Clock updates alone do not change a pending `RequestID`.
 
 | Action | ConveyorMove | PistonPush |
 |---|---|---|
@@ -86,6 +99,7 @@ the prefix `Conveyor.Station<N>.` for each station.
 | Node | OPC UA type | Meaning |
 |---|---|---|
 | StationID, SystemType | Int32 | Physical station number and accepted type |
+| TimeMinutes | Double | Elapsed simulation minutes at this scan |
 | SensorActive, TransferBusy | Boolean | Presence at sorter and active transfer |
 | WorkpieceID, WorkpieceType | String, Int32 | Sorter piece, empty string and zero when absent |
 | AssignedStationID | Int32 | Effective OT or IT destination, −1 when unassigned |

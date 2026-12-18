@@ -22,7 +22,7 @@ class ConveyorStation:
         self.controller = controller
         self.lights = ControllerLights()
 
-    def sensors(self, next_station: ConveyorStation | None) -> SensorState:
+    def sensors(self, next_station: ConveyorStation | None, time_minutes: float) -> SensorState:
         piece = self.sorter.workpiece
         return SensorState(
             station_id=self.config.station_id,
@@ -32,9 +32,11 @@ class ConveyorStation:
             is_last_station=self.is_last,
             workpiece_id=piece.id if piece else None,
             transfer_busy=self.sorter.is_busy,
+            time_minutes=time_minutes,
         )
 
-    def evaluate_controller(self, next_station: ConveyorStation | None) -> ActuatorCommand:
+    def evaluate_controller(self, next_station: ConveyorStation | None,
+                            time_minutes: float) -> ActuatorCommand:
         if self.sorter.is_busy:
             command = ActuatorCommand(
                 conveyor_move=self.sorter.transfer.direction == TransferDirection.FORWARD,
@@ -47,7 +49,8 @@ class ConveyorStation:
             self._set_lights(next_station, command)
             return command
         command = self.controller.decide(
-            self.sensors(next_station), assigned_station_id=self.sorter.workpiece.destination
+            self.sensors(next_station, time_minutes),
+            assigned_station_id=self.sorter.workpiece.destination,
         )
         self._set_lights(next_station, command)
         return command
