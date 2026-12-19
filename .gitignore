@@ -6,4 +6,7 @@ __pycache__/
 *.json
 !/config.json
 !/data/demo_prices.csv
+!/OPC_UA_IO.csv
 EAE_solution/
+*.zip
+*.fbt

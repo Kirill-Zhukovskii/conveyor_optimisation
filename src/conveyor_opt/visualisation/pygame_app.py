@@ -20,6 +20,7 @@ class PygameApp:
         self.speed_index = 2
         self.paused = True
         self.pending_minutes = 0.0
+        self.manual_steps = 0
 
     def action(self, name: str) -> None:
         if name == "toggle_pause":
@@ -28,6 +29,7 @@ class PygameApp:
             self.engine.reset()
             self.paused = True
             self.pending_minutes = 0.0
+            self.manual_steps = 0
         elif name == "pause":
             self.paused = True
         elif name == "resume":
@@ -38,7 +40,8 @@ class PygameApp:
         elif name.startswith("station_"):
             self.engine.toggle_station_pause(int(name.split("_")[1]))
         elif name == "step" and self.paused and not self.engine.awaiting_review and not self.engine.is_finished():
-            self.engine.step(0.1)
+            # Sample external outputs before stepping, just like a running frame.
+            self.manual_steps += 1
         elif name == "faster":
             self.speed_index = min(len(self.SPEEDS) - 1, self.speed_index + 1)
         elif name == "slower":
@@ -59,9 +62,14 @@ class PygameApp:
 
     async def advance_frame(self, elapsed_seconds: float) -> None:
         """Both controller types use the same simulated minutes per second."""
+        if self.server:
+            await self.server.read_outputs(self.engine)
+        if self.manual_steps:
+            self.engine.step(0.1 * self.manual_steps)
+            self.manual_steps = 0
         self.advance(min(elapsed_seconds, 0.1) * self.SPEEDS[self.speed_index])
         if self.server:
-            await self.server.exchange(self.engine, self.paused)
+            await self.server.publish_inputs(self.engine, self.paused)
 
     async def run(self) -> bool:
         """Return True when the operator requests the startup menu."""

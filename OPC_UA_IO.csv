@@ -1,0 +1,107 @@
+Scope,ControllerDirection,Signal,NodeId,OPC UA type,ClientAccess,Meaning
+Line,Input,TimeMinutes,ns=2;s=Conveyor.TimeMinutes,Double,Read,Elapsed simulation time in minutes
+Line,Input,Paused,ns=2;s=Conveyor.Paused,Boolean,Read,Line paused manually or for OT review
+Line,Input,Finished,ns=2;s=Conveyor.Finished,Boolean,Read,All workpieces completed
+Line,Input,CompletedCount,ns=2;s=Conveyor.CompletedCount,Int32,Read,Number of completed workpieces
+Line,Input,RoutingMode,ns=2;s=Conveyor.RoutingMode,String,Read,Routing mode (baseline or optimized)
+Line,Input,OTEnabled,ns=2;s=Conveyor.OTEnabled,Boolean,Read,OT agents enabled
+Station1,Input,StationID,ns=2;s=Conveyor.Station1.StationID,Int32,Read,Station number
+Station1,Input,TimeMinutes,ns=2;s=Conveyor.Station1.TimeMinutes,Double,Read,Elapsed simulation time in minutes
+Station1,Input,SystemType,ns=2;s=Conveyor.Station1.SystemType,Int32,Read,Workpiece type accepted by this station
+Station1,Input,PowerW,ns=2;s=Conveyor.Station1.PowerW,Double,Read,Rated machine power in watts
+Station1,Input,SensorActive,ns=2;s=Conveyor.Station1.SensorActive,Boolean,Read,Workpiece present at the sorter
+Station1,Input,WorkpieceID,ns=2;s=Conveyor.Station1.WorkpieceID,String,Read,ID at the sorter (empty if absent)
+Station1,Input,WorkpieceType,ns=2;s=Conveyor.Station1.WorkpieceType,Int32,Read,Type at the sorter (0 if absent)
+Station1,Input,AssignedStationID,ns=2;s=Conveyor.Station1.AssignedStationID,Int32,Read,Destination station (-1 if unassigned)
+Station1,Input,SystemFull,ns=2;s=Conveyor.Station1.SystemFull,Boolean,Read,Local waiting buffer full
+Station1,Input,NextSystemFull,ns=2;s=Conveyor.Station1.NextSystemFull,Boolean,Read,Next belt blocked or absent
+Station1,Input,IsLastStation,ns=2;s=Conveyor.Station1.IsLastStation,Boolean,Read,Last sorter on the line
+Station1,Input,TransferBusy,ns=2;s=Conveyor.Station1.TransferBusy,Boolean,Read,Sorter transfer in progress
+Station1,Input,BufferCount,ns=2;s=Conveyor.Station1.BufferCount,Int32,Read,"Pieces waiting, excluding the piece in production"
+Station1,Input,BufferCapacity,ns=2;s=Conveyor.Station1.BufferCapacity,Int32,Read,Maximum number of waiting pieces
+Station1,Input,ProductionBusy,ns=2;s=Conveyor.Station1.ProductionBusy,Boolean,Read,"Machine holds a piece, including while paused"
+Station1,Input,ProductionPaused,ns=2;s=Conveyor.Station1.ProductionPaused,Boolean,Read,Station production paused
+Station1,Input,ProcessingID,ns=2;s=Conveyor.Station1.ProcessingID,String,Read,ID of the piece in production (empty if idle)
+Station1,Input,RemainingMinutes,ns=2;s=Conveyor.Station1.RemainingMinutes,Double,Read,Processing minutes left for the current piece
+Station1,Output,ConveyorMove,ns=2;s=Conveyor.Station1.ConveyorMove,Boolean,Read/Write,Forward to the next belt
+Station1,Output,PistonPush,ns=2;s=Conveyor.Station1.PistonPush,Boolean,Read/Write,Push into the local station
+Station2,Input,StationID,ns=2;s=Conveyor.Station2.StationID,Int32,Read,Station number
+Station2,Input,TimeMinutes,ns=2;s=Conveyor.Station2.TimeMinutes,Double,Read,Elapsed simulation time in minutes
+Station2,Input,SystemType,ns=2;s=Conveyor.Station2.SystemType,Int32,Read,Workpiece type accepted by this station
+Station2,Input,PowerW,ns=2;s=Conveyor.Station2.PowerW,Double,Read,Rated machine power in watts
+Station2,Input,SensorActive,ns=2;s=Conveyor.Station2.SensorActive,Boolean,Read,Workpiece present at the sorter
+Station2,Input,WorkpieceID,ns=2;s=Conveyor.Station2.WorkpieceID,String,Read,ID at the sorter (empty if absent)
+Station2,Input,WorkpieceType,ns=2;s=Conveyor.Station2.WorkpieceType,Int32,Read,Type at the sorter (0 if absent)
+Station2,Input,AssignedStationID,ns=2;s=Conveyor.Station2.AssignedStationID,Int32,Read,Destination station (-1 if unassigned)
+Station2,Input,SystemFull,ns=2;s=Conveyor.Station2.SystemFull,Boolean,Read,Local waiting buffer full
+Station2,Input,NextSystemFull,ns=2;s=Conveyor.Station2.NextSystemFull,Boolean,Read,Next belt blocked or absent
+Station2,Input,IsLastStation,ns=2;s=Conveyor.Station2.IsLastStation,Boolean,Read,Last sorter on the line
+Station2,Input,TransferBusy,ns=2;s=Conveyor.Station2.TransferBusy,Boolean,Read,Sorter transfer in progress
+Station2,Input,BufferCount,ns=2;s=Conveyor.Station2.BufferCount,Int32,Read,"Pieces waiting, excluding the piece in production"
+Station2,Input,BufferCapacity,ns=2;s=Conveyor.Station2.BufferCapacity,Int32,Read,Maximum number of waiting pieces
+Station2,Input,ProductionBusy,ns=2;s=Conveyor.Station2.ProductionBusy,Boolean,Read,"Machine holds a piece, including while paused"
+Station2,Input,ProductionPaused,ns=2;s=Conveyor.Station2.ProductionPaused,Boolean,Read,Station production paused
+Station2,Input,ProcessingID,ns=2;s=Conveyor.Station2.ProcessingID,String,Read,ID of the piece in production (empty if idle)
+Station2,Input,RemainingMinutes,ns=2;s=Conveyor.Station2.RemainingMinutes,Double,Read,Processing minutes left for the current piece
+Station2,Output,ConveyorMove,ns=2;s=Conveyor.Station2.ConveyorMove,Boolean,Read/Write,Forward to the next belt
+Station2,Output,PistonPush,ns=2;s=Conveyor.Station2.PistonPush,Boolean,Read/Write,Push into the local station
+Station3,Input,StationID,ns=2;s=Conveyor.Station3.StationID,Int32,Read,Station number
+Station3,Input,TimeMinutes,ns=2;s=Conveyor.Station3.TimeMinutes,Double,Read,Elapsed simulation time in minutes
+Station3,Input,SystemType,ns=2;s=Conveyor.Station3.SystemType,Int32,Read,Workpiece type accepted by this station
+Station3,Input,PowerW,ns=2;s=Conveyor.Station3.PowerW,Double,Read,Rated machine power in watts
+Station3,Input,SensorActive,ns=2;s=Conveyor.Station3.SensorActive,Boolean,Read,Workpiece present at the sorter
+Station3,Input,WorkpieceID,ns=2;s=Conveyor.Station3.WorkpieceID,String,Read,ID at the sorter (empty if absent)
+Station3,Input,WorkpieceType,ns=2;s=Conveyor.Station3.WorkpieceType,Int32,Read,Type at the sorter (0 if absent)
+Station3,Input,AssignedStationID,ns=2;s=Conveyor.Station3.AssignedStationID,Int32,Read,Destination station (-1 if unassigned)
+Station3,Input,SystemFull,ns=2;s=Conveyor.Station3.SystemFull,Boolean,Read,Local waiting buffer full
+Station3,Input,NextSystemFull,ns=2;s=Conveyor.Station3.NextSystemFull,Boolean,Read,Next belt blocked or absent
+Station3,Input,IsLastStation,ns=2;s=Conveyor.Station3.IsLastStation,Boolean,Read,Last sorter on the line
+Station3,Input,TransferBusy,ns=2;s=Conveyor.Station3.TransferBusy,Boolean,Read,Sorter transfer in progress
+Station3,Input,BufferCount,ns=2;s=Conveyor.Station3.BufferCount,Int32,Read,"Pieces waiting, excluding the piece in production"
+Station3,Input,BufferCapacity,ns=2;s=Conveyor.Station3.BufferCapacity,Int32,Read,Maximum number of waiting pieces
+Station3,Input,ProductionBusy,ns=2;s=Conveyor.Station3.ProductionBusy,Boolean,Read,"Machine holds a piece, including while paused"
+Station3,Input,ProductionPaused,ns=2;s=Conveyor.Station3.ProductionPaused,Boolean,Read,Station production paused
+Station3,Input,ProcessingID,ns=2;s=Conveyor.Station3.ProcessingID,String,Read,ID of the piece in production (empty if idle)
+Station3,Input,RemainingMinutes,ns=2;s=Conveyor.Station3.RemainingMinutes,Double,Read,Processing minutes left for the current piece
+Station3,Output,ConveyorMove,ns=2;s=Conveyor.Station3.ConveyorMove,Boolean,Read/Write,Forward to the next belt
+Station3,Output,PistonPush,ns=2;s=Conveyor.Station3.PistonPush,Boolean,Read/Write,Push into the local station
+Station4,Input,StationID,ns=2;s=Conveyor.Station4.StationID,Int32,Read,Station number
+Station4,Input,TimeMinutes,ns=2;s=Conveyor.Station4.TimeMinutes,Double,Read,Elapsed simulation time in minutes
+Station4,Input,SystemType,ns=2;s=Conveyor.Station4.SystemType,Int32,Read,Workpiece type accepted by this station
+Station4,Input,PowerW,ns=2;s=Conveyor.Station4.PowerW,Double,Read,Rated machine power in watts
+Station4,Input,SensorActive,ns=2;s=Conveyor.Station4.SensorActive,Boolean,Read,Workpiece present at the sorter
+Station4,Input,WorkpieceID,ns=2;s=Conveyor.Station4.WorkpieceID,String,Read,ID at the sorter (empty if absent)
+Station4,Input,WorkpieceType,ns=2;s=Conveyor.Station4.WorkpieceType,Int32,Read,Type at the sorter (0 if absent)
+Station4,Input,AssignedStationID,ns=2;s=Conveyor.Station4.AssignedStationID,Int32,Read,Destination station (-1 if unassigned)
+Station4,Input,SystemFull,ns=2;s=Conveyor.Station4.SystemFull,Boolean,Read,Local waiting buffer full
+Station4,Input,NextSystemFull,ns=2;s=Conveyor.Station4.NextSystemFull,Boolean,Read,Next belt blocked or absent
+Station4,Input,IsLastStation,ns=2;s=Conveyor.Station4.IsLastStation,Boolean,Read,Last sorter on the line
+Station4,Input,TransferBusy,ns=2;s=Conveyor.Station4.TransferBusy,Boolean,Read,Sorter transfer in progress
+Station4,Input,BufferCount,ns=2;s=Conveyor.Station4.BufferCount,Int32,Read,"Pieces waiting, excluding the piece in production"
+Station4,Input,BufferCapacity,ns=2;s=Conveyor.Station4.BufferCapacity,Int32,Read,Maximum number of waiting pieces
+Station4,Input,ProductionBusy,ns=2;s=Conveyor.Station4.ProductionBusy,Boolean,Read,"Machine holds a piece, including while paused"
+Station4,Input,ProductionPaused,ns=2;s=Conveyor.Station4.ProductionPaused,Boolean,Read,Station production paused
+Station4,Input,ProcessingID,ns=2;s=Conveyor.Station4.ProcessingID,String,Read,ID of the piece in production (empty if idle)
+Station4,Input,RemainingMinutes,ns=2;s=Conveyor.Station4.RemainingMinutes,Double,Read,Processing minutes left for the current piece
+Station4,Output,ConveyorMove,ns=2;s=Conveyor.Station4.ConveyorMove,Boolean,Read/Write,Forward to the next belt
+Station4,Output,PistonPush,ns=2;s=Conveyor.Station4.PistonPush,Boolean,Read/Write,Push into the local station
+Station5,Input,StationID,ns=2;s=Conveyor.Station5.StationID,Int32,Read,Station number
+Station5,Input,TimeMinutes,ns=2;s=Conveyor.Station5.TimeMinutes,Double,Read,Elapsed simulation time in minutes
+Station5,Input,SystemType,ns=2;s=Conveyor.Station5.SystemType,Int32,Read,Workpiece type accepted by this station
+Station5,Input,PowerW,ns=2;s=Conveyor.Station5.PowerW,Double,Read,Rated machine power in watts
+Station5,Input,SensorActive,ns=2;s=Conveyor.Station5.SensorActive,Boolean,Read,Workpiece present at the sorter
+Station5,Input,WorkpieceID,ns=2;s=Conveyor.Station5.WorkpieceID,String,Read,ID at the sorter (empty if absent)
+Station5,Input,WorkpieceType,ns=2;s=Conveyor.Station5.WorkpieceType,Int32,Read,Type at the sorter (0 if absent)
+Station5,Input,AssignedStationID,ns=2;s=Conveyor.Station5.AssignedStationID,Int32,Read,Destination station (-1 if unassigned)
+Station5,Input,SystemFull,ns=2;s=Conveyor.Station5.SystemFull,Boolean,Read,Local waiting buffer full
+Station5,Input,NextSystemFull,ns=2;s=Conveyor.Station5.NextSystemFull,Boolean,Read,Next belt blocked or absent
+Station5,Input,IsLastStation,ns=2;s=Conveyor.Station5.IsLastStation,Boolean,Read,Last sorter on the line
+Station5,Input,TransferBusy,ns=2;s=Conveyor.Station5.TransferBusy,Boolean,Read,Sorter transfer in progress
+Station5,Input,BufferCount,ns=2;s=Conveyor.Station5.BufferCount,Int32,Read,"Pieces waiting, excluding the piece in production"
+Station5,Input,BufferCapacity,ns=2;s=Conveyor.Station5.BufferCapacity,Int32,Read,Maximum number of waiting pieces
+Station5,Input,ProductionBusy,ns=2;s=Conveyor.Station5.ProductionBusy,Boolean,Read,"Machine holds a piece, including while paused"
+Station5,Input,ProductionPaused,ns=2;s=Conveyor.Station5.ProductionPaused,Boolean,Read,Station production paused
+Station5,Input,ProcessingID,ns=2;s=Conveyor.Station5.ProcessingID,String,Read,ID of the piece in production (empty if idle)
+Station5,Input,RemainingMinutes,ns=2;s=Conveyor.Station5.RemainingMinutes,Double,Read,Processing minutes left for the current piece
+Station5,Output,ConveyorMove,ns=2;s=Conveyor.Station5.ConveyorMove,Boolean,Read/Write,Forward to the next belt
+Station5,Output,PistonPush,ns=2;s=Conveyor.Station5.PistonPush,Boolean,Read/Write,Push into the local station

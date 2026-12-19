@@ -194,9 +194,6 @@ class ConveyorLineRenderer:
         else:
             self.text(surface, "IDLE", power.x + 18, power.y + 25, self.small, MUTED)
         self.draw_lights(surface, x, 265, station)
-        if self.endpoint and station.controller.request_id:
-            self.text(surface, f"Request {station.controller.request_id}", x, 384, self.small,
-                      (255, 193, 74))
 
     def draw_sorter_workpiece(self, surface, station, sorter) -> None:
         if station.sorter.workpiece is None:

@@ -23,6 +23,7 @@ from conveyor_opt.domain.station_config import StationConfig
 from conveyor_opt.domain.workpiece import Workpiece
 from conveyor_opt.opcua_server import DEFAULT_ENDPOINT, NAMESPACE, OpcUaServer
 from conveyor_opt.visualisation.pygame_app import PygameApp
+from conveyor_opt.visualisation.renderer import ConveyorLineRenderer
 from conveyor_opt.visualisation.start_menu import StartMenu
 
 
@@ -64,22 +65,30 @@ class ControllerTests(unittest.TestCase):
             with self.subTest(command=command, destination=destination, last=last):
                 controller = OpcUaController(StationConfig(1, 100))
                 state = SensorState(1, 1, full, blocked, last, "wp")
-                controller.observe(state, destination, True)
-                controller.submit(controller.request_id, command)
+                controller.outputs = command
                 self.assertEqual(controller.decide(state, destination), ActuatorCommand())
-                self.assertNotEqual(controller.result, "Accepted")
 
-    def test_pending_decision_cancelled_by_pause_or_reassignment(self):
+    def test_external_levels_follow_current_conditions_without_resubmission(self):
         controller = OpcUaController(StationConfig(1, 100))
         state = SensorState(1, 1, False, False, False, "wp")
-        controller.observe(state, None, True)
-        request = controller.request_id
-        controller.submit(request, ActuatorCommand(piston_push=True))
-        controller.observe(state, None, False)
-        self.assertEqual(controller.decide(state), ActuatorCommand())
-        self.assertNotEqual(controller.request_id, request)
-        controller.submit(controller.request_id, ActuatorCommand(piston_push=True))
+        push = ActuatorCommand(piston_push=True)
+        controller.outputs = push
         self.assertEqual(controller.decide(state, 2), ActuatorCommand())
+        self.assertEqual(controller.decide(state, 1), push)
+        self.assertEqual(controller.decide(SensorState(1, 1, True, False, False, "wp")), ActuatorCommand())
+        self.assertEqual(controller.decide(state), push)
+        controller.outputs = ActuatorCommand()
+        self.assertEqual(controller.decide(state), ActuatorCommand())
+
+    def test_held_output_applies_to_successive_workpieces(self):
+        engine = create_line(
+            [Workpiece("wp1", 1, 100), Workpiece("wp2", 1, 100)], [StationConfig(1, 100)],
+            controller_factory=OpcUaController)
+        station = engine.stations[0]
+        station.controller.outputs = ActuatorCommand(piston_push=True)
+        engine.step(20)
+        self.assertEqual(station.power_station.current.id, "wp1")
+        self.assertEqual([wp.id for wp in station.power_station.queue], ["wp2"])
 
     @patch.dict(os.environ, {"SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy"})
     def test_menu_selects_opcua_and_optimized_backlog(self):
@@ -97,6 +106,20 @@ class ControllerTests(unittest.TestCase):
                 self.assertTrue(menu.choose())
             self.assertTrue(menu.external)
             self.assertEqual(menu.backlog, menu.root / "optimized_backlog.csv")
+
+    @patch.dict(os.environ, {"SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy"})
+    def test_external_display_with_waiting_workpiece(self):
+        engine = create_line([Workpiece("wp1", 1, 100)], [StationConfig(1, 100)],
+                             controller_factory=OpcUaController)
+        pg = PygameApp(engine).pg
+        pg.init()
+        self.addCleanup(pg.quit)
+        renderer = ConveyorLineRenderer(pg, len(engine.stations), DEFAULT_ENDPOINT)
+        screen = pg.display.set_mode(renderer.size)
+        engine.step(6)
+        renderer.draw(screen, engine, False, 5)
+        self.assertTrue(engine.stations[0].sorter.sensor_active)
+        self.assertIn("pause", renderer.buttons)
 
     def test_real_opcua_client_drives_two_sorters(self):
         asyncio.run(self.client_round_trip())
@@ -116,13 +139,17 @@ class ControllerTests(unittest.TestCase):
                 def node(station, key):
                     return client.get_node(ua.NodeId(f"Conveyor.Station{station}.{key}", ns))
 
-                async def submit(station, request, move=False, push=False):
+                async def set_outputs(station, move=False, push=False):
                     await node(station, "ConveyorMove").write_value(move)
                     await node(station, "PistonPush").write_value(push)
-                    await node(station, "CommandID").write_value(request, ua.VariantType.Int32)
-                    await server.exchange(engine, False)
-                    engine.step(0.05)
-                    await server.exchange(engine, False)
+                    await app.advance_frame(0.01)
+
+                folder = client.get_node(ua.NodeId("Conveyor.Station1", ns))
+                variables = await folder.get_variables()
+                self.assertEqual(len(variables), 20)
+                writable = {var.nodeid.Identifier for var in variables
+                            if ua.AccessLevel.CurrentWrite in await var.get_user_access_level()}
+                self.assertEqual(writable, {"Conveyor.Station1.ConveyorMove", "Conveyor.Station1.PistonPush"})
 
                 line_time = client.get_node(ua.NodeId("Conveyor.TimeMinutes", ns))
                 paused = client.get_node(ua.NodeId("Conveyor.Paused", ns))
@@ -158,44 +185,48 @@ class ControllerTests(unittest.TestCase):
                 self.assertEqual(await node(1, "WorkpieceID").read_value(), "wp1")
                 with self.assertRaises(ua.UaStatusCodeError):
                     await node(1, "SensorActive").write_value(False)
-                first = await node(1, "RequestID").read_value()
-                self.assertGreater(first, 0)
                 await app.advance_frame(0.08)
                 self.assertEqual(await node(1, "TimeMinutes").read_value(), 7.0)
-                self.assertEqual(await node(1, "RequestID").read_value(), first)
-                await submit(1, first, move=True, push=True)
-                self.assertFalse(engine.stations[0].sorter.is_busy)
-                self.assertEqual(await node(1, "AckID").read_value(), first)
-                second = await node(1, "RequestID").read_value()
-                self.assertNotEqual(second, first)
-                await submit(1, first, push=True)
-                self.assertFalse(engine.stations[0].sorter.is_busy)
-                # Same type at both stations. Only the external command
-                # should make this piece bypass the available first station.
-                await submit(1, second, move=True)
+                self.assertFalse(await node(1, "TransferBusy").read_value())
+                await set_outputs(1, move=True, push=True)
+                self.assertFalse(await node(1, "TransferBusy").read_value())
+                # A paused line can receive new outputs without moving.
+                app.action("pause")
+                await set_outputs(1, push=True)
+                self.assertFalse(await node(1, "TransferBusy").read_value())
+                await node(1, "PistonPush").write_value(False)
+                app.action("step")
+                await app.advance_frame(0.01)
+                self.assertFalse(await node(1, "TransferBusy").read_value())
+                app.action("resume")
+                await app.advance_frame(0.01)
+                self.assertFalse(await node(1, "TransferBusy").read_value())
+                # Bypass a compatible station using only the move signal.
+                await set_outputs(1, move=True)
                 self.assertTrue(await node(1, "TransferBusy").read_value())
-                self.assertEqual(await node(1, "CommandResult").read_value(), "Accepted")
+                await set_outputs(1)
                 engine.step(6)
                 await server.exchange(engine, False)
                 self.assertTrue(await node(2, "SensorActive").read_value())
-                request = await node(2, "RequestID").read_value()
-                await submit(2, request, push=True)
+                await set_outputs(2, push=True)
+                self.assertTrue(await node(2, "TransferBusy").read_value())
                 engine.step(1)
                 await server.exchange(engine, False)
                 self.assertEqual(await node(2, "ProcessingID").read_value(), "wp1")
+                await set_outputs(1, move=True)
                 app.action("reset")
                 await app.advance_frame(0.1)
                 self.assertTrue(await paused.read_value())
                 self.assertEqual(await line_time.read_value(), 0.0)
                 self.assertEqual(await node(1, "TimeMinutes").read_value(), 0.0)
+                self.assertFalse(await node(1, "ConveyorMove").read_value())
+                self.assertFalse(await node(2, "PistonPush").read_value())
                 app.action("resume")
                 engine.step(7)
                 await server.exchange(engine, False)
                 engine.step(1)
                 self.assertTrue(engine.stations[0].sorter.sensor_active)
                 self.assertFalse(engine.stations[0].sorter.is_busy)
-                self.assertNotEqual(await node(1, "RequestID").read_value(), second)
-                self.assertEqual(await node(1, "AckID").read_value(), 0)
                 self.assertIsInstance(engine.stations[0].controller, OpcUaController)
         # Verify shutdown releases the listening port.
         with self.assertRaises(OSError):

@@ -41,17 +41,13 @@ freezes the clock. **N** steps it by 0.1 minute while paused. **Reset** or
 **R** restores the plant and pauses the clock at zero while the server stays
 connected. A station-only pause lets the clock and other stations continue.
 
-1. Monitor `Station1.RequestID`. Wait for a positive value. Check that
-   `WorkpieceID` is WP001 and `SensorActive` is true.
-2. To bypass the first station, write **false** to `PistonPush` and **true**
-   to `ConveyorMove`. Write the observed request number to `CommandID` **last**,
-   as an Int32. Use the same station folder for all three writes.
-3. Wait for `AckID` to equal the submitted ID and inspect `CommandResult`.
-   An accepted command starts a transfer. It takes 0.6 simulated minute
-   (about 120 ms at 5 min/s). `TransferBusy` goes false on completion.
-4. When Station2 has a positive request, write **false** to `ConveyorMove`,
-   **true** to `PistonPush`, and the new Station2 request number to
-   `Station2.CommandID`. Verify that WP001 appears in `ProcessingID`.
+1. Start with both outputs false at every station. Monitor
+   `Station1.SensorActive`. When true, check that `WorkpieceID` is WP001.
+2. Set `Station1.ConveyorMove` true to forward WP001. Clear it when
+   `TransferBusy` becomes true or the workpiece leaves the sensor.
+3. When `Station2.SensorActive` is true, set `Station2.PistonPush` true.
+   Clear it once the transfer starts or the workpiece leaves the sensor.
+4. Verify that WP001 appears in `Station2.ProcessingID`.
 
 For a quick automated test, run the following command from the project root.
 The test uses a separate local server and a real OPC UA client. It advances
@@ -63,38 +59,62 @@ the simulation clock directly so you do not have to wait for the belts.
 
 ## Controller scan
 
-Read `RequestID`, read the inputs, and check that the ID is still the same
-positive number before replying. Set both Boolean outputs for each command.
-Keep them stable until acknowledgment. To wait, leave `CommandID` unchanged.
-The server exchanges data once per display frame. The plant advances in
-0.05-minute ticks and may take multiple ticks between scans. Check `AckID`
-and `CommandResult` because a short transfer can finish between client polls.
-Clock updates alone do not change a pending `RequestID`.
+Each station has two Boolean outputs. The external controller reads the
+sensors, chooses the route and controls how long each output stays on.
 
 | Action | ConveyorMove | PistonPush |
 |---|---|---|
+| Wait | false | false |
 | Forward to the next belt | true | false |
 | Push into the local station | false | true |
+| Conflicting signals, no new transfer | true | true |
 
-A request represents one waiting piece and the current routing conditions.
-The server invalidates it when those conditions change, the line pauses, or
-the simulator resets. If the ID changes before acknowledgment, read the new
-inputs and decide again. Stale IDs are ignored. Both outputs true or both
-false with a matching ID produce a rejection. A rejected request receives
-an acknowledgment and an explanation, and the waiting piece receives a
-fresh request. Read `CommandResult` with its corresponding `AckID`.
+On each scan, check `SensorActive` and `TransferBusy`. Clear both outputs
+when the sorter is empty or already transferring. For a waiting workpiece,
+check its type, assigned station and available space before setting one output.
+A transfer runs to completion once started. At the default speed it lasts
+about 120 ms, so a client may miss the busy signal. Check the sensor and
+workpiece as well.
 
-A fixed destination must be honored. A station cannot push into a full buffer,
-accept an incompatible type, forward a piece assigned locally, forward at the
-last sorter, or forward onto a blocked belt. A started transfer runs to
-completion. The simulator never substitutes a Python routing decision when
-a client disconnects. Pending sorters wait and the rest of the line continues
-until blocked. A submitted valid command can still take effect.
+The simulator samples both levels before advancing each frame. A short pulse
+between frames can be missed. **An output left true can move the next piece**,
+including after a pause or client disconnect. Pausing freezes the line and
+leaves the outputs writable. Reset clears both outputs at every station.
+
+The simulator holds the piece if the requested transfer violates a fixed
+destination, the local buffer is full for a push, the type is incompatible
+for a push, or the next belt is absent or blocked for a forward transfer.
+It evaluates the same outputs again on the next tick. Only the external
+controller chooses a direction.
 
 ## Node reference
 
-All nodes are read-only to the client except the three command inputs. Use
-the prefix `Conveyor.Station<N>.` for each station.
+[Full I/O list with all 106 NodeIds](OPC_UA_IO.csv) for the five-station
+configuration. Each row gives the signal, NodeId, OPC UA type, client access
+and meaning. The CSV uses namespace index `2`. Resolve the namespace URI on
+connection and replace `ns=2` if your server reports a different index.
+
+Directions are from the external controller's perspective. **Inputs** are
+values the controller reads. **Outputs** are commands it writes.
+
+| Scope | Controller inputs | Controller outputs | Example NodeId |
+|---|---:|---:|---|
+| Line | 6 | 0 | `ns=2;s=Conveyor.Paused` |
+| Each station | 18 | 2 | `ns=2;s=Conveyor.Station1.SensorActive` |
+| Total for five stations | 96 | 10 | |
+
+### Station outputs
+
+Replace `Station1` with `Station2` through `Station5` for the other sorters.
+
+| NodeId | OPC UA type | Meaning |
+|---|---|---|
+| `ns=2;s=Conveyor.Station1.ConveyorMove` | Boolean | Forward to the next belt |
+| `ns=2;s=Conveyor.Station1.PistonPush` | Boolean | Push into the local station |
+
+### Station inputs
+
+Use the prefix `ns=2;s=Conveyor.Station<N>.` for each station.
 
 | Node | OPC UA type | Meaning |
 |---|---|---|
@@ -108,12 +128,11 @@ the prefix `Conveyor.Station<N>.` for each station.
 | ProductionBusy, ProductionPaused | Boolean | Machine holds a piece, production interrupted |
 | ProcessingID | String | Piece in production, empty when idle |
 | PowerW, RemainingMinutes | Double | Rated power and remaining production time |
-| RequestID | Int32 | Positive when a decision is requested, zero otherwise |
-| ConveyorMove, PistonPush | Boolean, writable | Sorter actuator requests |
-| CommandID | Int32, writable | Echo the current request ID after setting the outputs |
-| AckID, CommandResult | Int32, String | Last processed ID and either Accepted or a rejection reason |
 
-Line-wide nodes use the prefix `Conveyor.`.
+### Line inputs
+
+Use the prefix `ns=2;s=Conveyor.`. Pause, Resume and Reset are local simulator
+controls. The controller can read the pause state through `Conveyor.Paused`.
 
 | Node | OPC UA type | Meaning |
 |---|---|---|
@@ -127,8 +146,8 @@ Line-wide nodes use the prefix `Conveyor.`.
 The plant uses the `Controller` protocol in `src/conveyor_opt/control/controller.py`.
 Each station receives one controller from the engine. A controller implements
 `decide(state, assigned_station_id)` and returns an `ActuatorCommand`.
-`RoutingController` computes it in Python. `OpcUaController` consumes a matching
-command from `opcua_server.py`. The network server runs only in external mode.
+`RoutingController` computes it in Python. `OpcUaController` reads the current
+output levels supplied by `opcua_server.py`. The network server runs only in external mode.
 
 External control covers the existing sorter outputs. The simulator retains
 feeding, belt travel, FIFO buffers, automatic production, fault injection,

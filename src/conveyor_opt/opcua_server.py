@@ -7,7 +7,7 @@ from conveyor_opt.domain.actuator_command import ActuatorCommand
 
 DEFAULT_ENDPOINT = "opc.tcp://127.0.0.1:4840/conveyor/"
 NAMESPACE = "urn:conveyor-optimisation:simulator"
-COMMANDS = {"ConveyorMove": False, "PistonPush": False, "CommandID": 0}
+OUTPUTS = {"ConveyorMove": False, "PistonPush": False}
 
 
 def _line_values(engine, paused):
@@ -21,9 +21,10 @@ def _line_values(engine, paused):
     }
 
 
-def _station_values(station, state, destination):
+def _station_values(station, state):
     machine = station.power_station
-    controller = station.controller
+    piece = station.sorter.workpiece
+    destination = piece.destination if piece else None
     return {
         "StationID": state.station_id,
         "TimeMinutes": state.time_minutes,
@@ -43,10 +44,6 @@ def _station_values(station, state, destination):
         "ProductionPaused": machine.paused,
         "ProcessingID": machine.current.id if machine.current else "",
         "RemainingMinutes": float(machine.remaining_minutes),
-        "CommandResult": controller.result,
-        "AckID": controller.ack_id,
-        # Publish this last, once the new input snapshot is available.
-        "RequestID": controller.request_id,
     }
 
 
@@ -55,6 +52,7 @@ class OpcUaServer:
         self.endpoint = endpoint
         self.nodes = {}
         self._published = {}
+        self._stations = None
 
     async def _add_variables(self, parent, prefix, values, writable=False):
         ua = self.ua
@@ -102,33 +100,37 @@ class OpcUaServer:
             folder = await root.add_object(ua.NodeId(prefix, ns), ua.QualifiedName(name, ns))
             following = engine.stations[index + 1] if not station.is_last else None
             state = station.sensors(following, engine.time)
-            await self._add_variables(folder, prefix, _station_values(station, state, None))
-            await self._add_variables(folder, prefix, COMMANDS, writable=True)
+            await self._add_variables(folder, prefix, _station_values(station, state))
+            await self._add_variables(folder, prefix, OUTPUTS, writable=True)
+        self._stations = engine.stations
         async with server:
-            await self.exchange(engine, paused)
             yield self
 
-    async def exchange(self, engine, paused):
-        """Publish inputs and latch only commands for the current sorter request."""
-        line = _line_values(engine, paused)
-        await self._publish("Conveyor", line)
-        enabled = not line["Paused"] and not line["Finished"]
+    async def read_outputs(self, engine):
+        """Sample the two actuator levels before advancing the plant."""
+        # Reset rebuilds the stations but keeps the OPC UA address space alive.
+        reset = engine.stations is not self._stations
+        for station in engine.stations:
+            prefix = f"Conveyor.Station{station.config.station_id}."
+            if reset:
+                for name in OUTPUTS:
+                    await self.nodes[prefix + name].write_value(False)
+            else:
+                station.controller.outputs = ActuatorCommand(
+                    conveyor_move=await self.nodes[prefix + "ConveyorMove"].read_value(),
+                    piston_push=await self.nodes[prefix + "PistonPush"].read_value(),
+                )
+        self._stations = engine.stations
+
+    async def publish_inputs(self, engine, paused):
+        """Publish the line and sensor values after the simulation ticks."""
+        await self._publish("Conveyor", _line_values(engine, paused))
         for index, station in enumerate(engine.stations):
             following = engine.stations[index + 1] if not station.is_last else None
             state = station.sensors(following, engine.time)
-            piece = station.sorter.workpiece
-            destination = piece.destination if piece else None
-            controller = station.controller
-            controller.observe(state, destination, enabled)
-            prefix = f"Conveyor.Station{state.station_id}"
-            # Clear the old ID before changing any of its inputs.
-            old_id = self._published[prefix + ".RequestID"]
-            if old_id and old_id != controller.request_id:
-                await self._publish(prefix, {"RequestID": 0})
-            await self._publish(prefix, _station_values(station, state, destination))
-            if controller.request_id:
-                command_id = await self.nodes[prefix + ".CommandID"].read_value()
-                if command_id == controller.request_id:
-                    move = await self.nodes[prefix + ".ConveyorMove"].read_value()
-                    push = await self.nodes[prefix + ".PistonPush"].read_value()
-                    controller.submit(command_id, ActuatorCommand(move, push))
+            await self._publish(f"Conveyor.Station{state.station_id}", _station_values(station, state))
+
+    async def exchange(self, engine, paused):
+        """Synchronize both directions for callers stepping the engine directly."""
+        await self.read_outputs(engine)
+        await self.publish_inputs(engine, paused)
