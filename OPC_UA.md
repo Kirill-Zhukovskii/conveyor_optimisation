@@ -89,7 +89,7 @@ controller chooses a direction.
 
 ## Node reference
 
-[Full I/O list with all 106 NodeIds](OPC_UA_IO.csv) for the five-station
+[Full I/O list with all 111 NodeIds](OPC_UA_IO.csv) for the five-station
 configuration. Each row gives the signal, NodeId, OPC UA type, client access
 and meaning. The CSV uses namespace index `2`. Resolve the namespace URI on
 connection and replace `ns=2` if your server reports a different index.
@@ -100,8 +100,8 @@ values the controller reads. **Outputs** are commands it writes.
 | Scope | Controller inputs | Controller outputs | Example NodeId |
 |---|---:|---:|---|
 | Line | 6 | 0 | `ns=2;s=Conveyor.Paused` |
-| Each station | 18 | 2 | `ns=2;s=Conveyor.Station1.SensorActive` |
-| Total for five stations | 96 | 10 | |
+| Each station | 19 | 2 | `ns=2;s=Conveyor.Station1.SensorActive` |
+| Total for five stations | 101 | 10 | |
 
 ### Station outputs
 
@@ -128,6 +128,26 @@ Use the prefix `ns=2;s=Conveyor.Station<N>.` for each station.
 | ProductionBusy, ProductionPaused | Boolean | Machine holds a piece, production interrupted |
 | ProcessingID | String | Piece in production, empty when idle |
 | PowerW, RemainingMinutes | Double | Rated power and remaining production time |
+| NextTask | String | Earliest eligible future workpiece for this station, or `NONE` |
+
+### Reading the next task
+
+Read `ns=2;s=Conveyor.Station1.NextTask` for the scheduling input to Agent_1.
+The five fields use the order `workpieceID|type|energyWh|releaseMin|owner`.
+At minute 12, an unassigned WP002 due at minute 16 appears as
+`WP002|1|100|16|-1`. Every compatible station can see the same unassigned
+candidate. If the task is assigned to Station 4, only that station can
+receive it as its next task and the last field is `4`.
+
+The server checks the current backlog on each update. It selects by earliest
+release time, breaking ties in FIFO order, and honors OT overrides before IT
+assignments. A candidate must match the station type and have a scheduled
+release strictly after the simulation clock, even if the feeder is blocked.
+Use nonblank IDs of up to 32 characters without a pipe. Unencodable tasks
+are skipped. The explicit value `NONE` prevents fallback to the agent's
+embedded plan. Reading a task does not reserve it or change its assignment.
+
+`NextTask` is read-only. Tolerance and processing parameters stay in the agent definition.
 
 ### Line inputs
 

@@ -23,6 +23,7 @@ Station1,Input,ProductionBusy,ns=2;s=Conveyor.Station1.ProductionBusy,Boolean,Re
 Station1,Input,ProductionPaused,ns=2;s=Conveyor.Station1.ProductionPaused,Boolean,Read,Station production paused
 Station1,Input,ProcessingID,ns=2;s=Conveyor.Station1.ProcessingID,String,Read,ID of the piece in production (empty if idle)
 Station1,Input,RemainingMinutes,ns=2;s=Conveyor.Station1.RemainingMinutes,Double,Read,Processing minutes left for the current piece
+Station1,Input,NextTask,ns=2;s=Conveyor.Station1.NextTask,String,Read,Earliest eligible future backlog task as ID|type|energyWh|releaseMin|owner or NONE (-1 means unassigned)
 Station1,Output,ConveyorMove,ns=2;s=Conveyor.Station1.ConveyorMove,Boolean,Read/Write,Forward to the next belt
 Station1,Output,PistonPush,ns=2;s=Conveyor.Station1.PistonPush,Boolean,Read/Write,Push into the local station
 Station2,Input,StationID,ns=2;s=Conveyor.Station2.StationID,Int32,Read,Station number
@@ -43,6 +44,7 @@ Station2,Input,ProductionBusy,ns=2;s=Conveyor.Station2.ProductionBusy,Boolean,Re
 Station2,Input,ProductionPaused,ns=2;s=Conveyor.Station2.ProductionPaused,Boolean,Read,Station production paused
 Station2,Input,ProcessingID,ns=2;s=Conveyor.Station2.ProcessingID,String,Read,ID of the piece in production (empty if idle)
 Station2,Input,RemainingMinutes,ns=2;s=Conveyor.Station2.RemainingMinutes,Double,Read,Processing minutes left for the current piece
+Station2,Input,NextTask,ns=2;s=Conveyor.Station2.NextTask,String,Read,Earliest eligible future backlog task as ID|type|energyWh|releaseMin|owner or NONE (-1 means unassigned)
 Station2,Output,ConveyorMove,ns=2;s=Conveyor.Station2.ConveyorMove,Boolean,Read/Write,Forward to the next belt
 Station2,Output,PistonPush,ns=2;s=Conveyor.Station2.PistonPush,Boolean,Read/Write,Push into the local station
 Station3,Input,StationID,ns=2;s=Conveyor.Station3.StationID,Int32,Read,Station number
@@ -63,6 +65,7 @@ Station3,Input,ProductionBusy,ns=2;s=Conveyor.Station3.ProductionBusy,Boolean,Re
 Station3,Input,ProductionPaused,ns=2;s=Conveyor.Station3.ProductionPaused,Boolean,Read,Station production paused
 Station3,Input,ProcessingID,ns=2;s=Conveyor.Station3.ProcessingID,String,Read,ID of the piece in production (empty if idle)
 Station3,Input,RemainingMinutes,ns=2;s=Conveyor.Station3.RemainingMinutes,Double,Read,Processing minutes left for the current piece
+Station3,Input,NextTask,ns=2;s=Conveyor.Station3.NextTask,String,Read,Earliest eligible future backlog task as ID|type|energyWh|releaseMin|owner or NONE (-1 means unassigned)
 Station3,Output,ConveyorMove,ns=2;s=Conveyor.Station3.ConveyorMove,Boolean,Read/Write,Forward to the next belt
 Station3,Output,PistonPush,ns=2;s=Conveyor.Station3.PistonPush,Boolean,Read/Write,Push into the local station
 Station4,Input,StationID,ns=2;s=Conveyor.Station4.StationID,Int32,Read,Station number
@@ -83,6 +86,7 @@ Station4,Input,ProductionBusy,ns=2;s=Conveyor.Station4.ProductionBusy,Boolean,Re
 Station4,Input,ProductionPaused,ns=2;s=Conveyor.Station4.ProductionPaused,Boolean,Read,Station production paused
 Station4,Input,ProcessingID,ns=2;s=Conveyor.Station4.ProcessingID,String,Read,ID of the piece in production (empty if idle)
 Station4,Input,RemainingMinutes,ns=2;s=Conveyor.Station4.RemainingMinutes,Double,Read,Processing minutes left for the current piece
+Station4,Input,NextTask,ns=2;s=Conveyor.Station4.NextTask,String,Read,Earliest eligible future backlog task as ID|type|energyWh|releaseMin|owner or NONE (-1 means unassigned)
 Station4,Output,ConveyorMove,ns=2;s=Conveyor.Station4.ConveyorMove,Boolean,Read/Write,Forward to the next belt
 Station4,Output,PistonPush,ns=2;s=Conveyor.Station4.PistonPush,Boolean,Read/Write,Push into the local station
 Station5,Input,StationID,ns=2;s=Conveyor.Station5.StationID,Int32,Read,Station number
@@ -103,5 +107,6 @@ Station5,Input,ProductionBusy,ns=2;s=Conveyor.Station5.ProductionBusy,Boolean,Re
 Station5,Input,ProductionPaused,ns=2;s=Conveyor.Station5.ProductionPaused,Boolean,Read,Station production paused
 Station5,Input,ProcessingID,ns=2;s=Conveyor.Station5.ProcessingID,String,Read,ID of the piece in production (empty if idle)
 Station5,Input,RemainingMinutes,ns=2;s=Conveyor.Station5.RemainingMinutes,Double,Read,Processing minutes left for the current piece
+Station5,Input,NextTask,ns=2;s=Conveyor.Station5.NextTask,String,Read,Earliest eligible future backlog task as ID|type|energyWh|releaseMin|owner or NONE (-1 means unassigned)
 Station5,Output,ConveyorMove,ns=2;s=Conveyor.Station5.ConveyorMove,Boolean,Read/Write,Forward to the next belt
 Station5,Output,PistonPush,ns=2;s=Conveyor.Station5.PistonPush,Boolean,Read/Write,Push into the local station

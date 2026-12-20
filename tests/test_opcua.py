@@ -1,4 +1,5 @@
 import asyncio
+import csv
 import os
 import socket
 import sys
@@ -21,7 +22,7 @@ from conveyor_opt.domain.routing_mode import RoutingMode
 from conveyor_opt.domain.sensor_state import SensorState
 from conveyor_opt.domain.station_config import StationConfig
 from conveyor_opt.domain.workpiece import Workpiece
-from conveyor_opt.opcua_server import DEFAULT_ENDPOINT, NAMESPACE, OpcUaServer
+from conveyor_opt.opcua_server import DEFAULT_ENDPOINT, NAMESPACE, OpcUaServer, _next_task
 from conveyor_opt.visualisation.pygame_app import PygameApp
 from conveyor_opt.visualisation.renderer import ConveyorLineRenderer
 from conveyor_opt.visualisation.start_menu import StartMenu
@@ -121,6 +122,78 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(engine.stations[0].sorter.sensor_active)
         self.assertIn("pause", renderer.buttons)
 
+    def test_next_task_follows_release_type_and_effective_assignment(self):
+        pieces = [
+            Workpiece("Later", 1, 100, 25, assigned_station_id=1),
+            Workpiece("OtherType", 2, 100, 10, assigned_station_id=1),
+            Workpiece("First", 1, 75.5, 16.25, assigned_station_id=1),
+            Workpiece("Second", 1, 100, 16.25, assigned_station_id=1),
+        ]
+        stations = [StationConfig(1, 100), StationConfig(2, 300)]
+        engine = create_line(pieces, stations, routing_mode=RoutingMode.OPTIMIZED,
+                             controller_factory=OpcUaController)
+        self.assertEqual(_next_task(engine, stations[0]), "First|1|75.5|16.25|1")
+        self.assertEqual(_next_task(engine, stations[1]), "NONE")
+        engine.backlog.workpieces[2].ot_station_id = 2
+        self.assertEqual(_next_task(engine, stations[0]), "Second|1|100|16.25|1")
+        self.assertEqual(_next_task(engine, stations[1]), "First|1|75.5|16.25|2")
+        engine.step(16.25)  # The head blocks feeding, but the scheduled releases have passed.
+        self.assertEqual(_next_task(engine, stations[0]), "Later|1|100|25|1")
+        self.assertEqual(_next_task(engine, stations[1]), "NONE")
+
+    def test_opcua_next_task_and_node_list(self):
+        asyncio.run(self.next_task_and_node_list())
+
+    async def next_task_and_node_list(self):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        server = OpcUaServer(f"opc.tcp://127.0.0.1:{port}/conveyor/")
+        engine = create_line(
+            [Workpiece("WP001", 1, 100, 1), Workpiece("WP002", 1, 100, 16)],
+            [StationConfig(i, power) for i, power in enumerate([100, 150, 200, 400, 300], 1)],
+            controller_factory=OpcUaController)
+        async with server.serve(engine):
+            async with Client(server.endpoint) as client:
+                ns = await client.get_namespace_index(NAMESPACE)
+                with (ROOT / "OPC_UA_IO.csv").open(newline="", encoding="utf-8") as file:
+                    rows = list(csv.DictReader(file))
+                ids = [row["NodeId"].split(";s=")[1] for row in rows]
+                self.assertCountEqual(ids, server.nodes.keys())
+                nodes = [client.get_node(ua.NodeId(key, ns)) for key in ids]
+                types = await client.read_attributes(nodes, ua.AttributeIds.DataType)
+                access = await client.read_attributes(nodes, ua.AttributeIds.UserAccessLevel)
+                for row, dtype, permissions in zip(rows, types, access, strict=True):
+                    self.assertEqual(dtype.Value.Value, ua.NodeId(getattr(ua.ObjectIds, row["OPC UA type"])),
+                                     row["NodeId"])
+                    self.assertEqual(permissions.Value.Value, 3 if row["ClientAccess"] == "Read/Write" else 1,
+                                     row["NodeId"])
+
+                def node(station, key):
+                    return client.get_node(ua.NodeId(f"Conveyor.Station{station}.{key}", ns))
+
+                for station in range(1, 6):
+                    self.assertEqual(await node(station, "NextTask").read_value(), "WP001|1|100|1|-1")
+                with self.assertRaises(ua.UaStatusCodeError):
+                    await node(1, "NextTask").write_value("NONE")
+                await node(1, "PistonPush").write_value(True)
+                await server.read_outputs(engine)
+                engine.step(7)
+                await server.publish_inputs(engine, False)
+                self.assertEqual(await node(1, "WorkpieceID").read_value(), "")
+                self.assertEqual(await node(1, "ProcessingID").read_value(), "WP001")
+                self.assertEqual(await node(4, "NextTask").read_value(), "WP002|1|100|16|-1")
+                engine.backlog.peek().ot_station_id = 4
+                await server.publish_inputs(engine, True)
+                self.assertEqual(await node(1, "NextTask").read_value(), "NONE")
+                self.assertEqual(await node(4, "NextTask").read_value(), "WP002|1|100|16|4")
+                engine.step(9)
+                await server.publish_inputs(engine, False)
+                self.assertEqual(await node(4, "NextTask").read_value(), "NONE")
+                engine.reset()
+                await server.exchange(engine, True)
+                self.assertEqual(await node(4, "NextTask").read_value(), "WP001|1|100|1|-1")
+
     def test_real_opcua_client_drives_two_sorters(self):
         asyncio.run(self.client_round_trip())
 
@@ -146,7 +219,7 @@ class ControllerTests(unittest.TestCase):
 
                 folder = client.get_node(ua.NodeId("Conveyor.Station1", ns))
                 variables = await folder.get_variables()
-                self.assertEqual(len(variables), 20)
+                self.assertEqual(len(variables), 21)
                 writable = {var.nodeid.Identifier for var in variables
                             if ua.AccessLevel.CurrentWrite in await var.get_user_access_level()}
                 self.assertEqual(writable, {"Conveyor.Station1.ConveyorMove", "Conveyor.Station1.PistonPush"})

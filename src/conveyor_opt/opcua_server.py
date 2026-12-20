@@ -1,8 +1,11 @@
 """OPC UA transport for the simulator. The event loop also runs the GUI."""
 from contextlib import asynccontextmanager
+from math import isfinite
 
 from conveyor_opt.control.opcua_controller import OpcUaController
 from conveyor_opt.domain.actuator_command import ActuatorCommand
+from conveyor_opt.domain.station_config import StationConfig
+from conveyor_opt.domain.workpiece import Workpiece
 
 
 DEFAULT_ENDPOINT = "opc.tcp://127.0.0.1:4840/conveyor/"
@@ -21,7 +24,29 @@ def _line_values(engine, paused):
     }
 
 
-def _station_values(station, state):
+def _next_task(engine, config: StationConfig) -> str:
+    """Encode the earliest future backlog task accepted by Agent_1.NextTask."""
+    candidate: Workpiece | None = None
+    for piece in engine.backlog.workpieces:
+        if (piece.type_id != config.system_type
+                or piece.destination not in (None, config.station_id)
+                or piece.release_time <= engine.time
+                or not isfinite(piece.release_time) or not isfinite(piece.energy_wh)
+                or not piece.id.strip() or len(piece.id) > 32 or "|" in piece.id):
+            continue
+        # Preserve FIFO order when two release times are equal.
+        if candidate is None or piece.release_time < candidate.release_time:
+            candidate = piece
+    if candidate is None:
+        # An empty string would make the EAE agent use its embedded plan.
+        return "NONE"
+    owner = candidate.destination if candidate.destination is not None else -1
+    energy = str(candidate.energy_wh).removesuffix(".0")
+    release = str(candidate.release_time).removesuffix(".0")
+    return f"{candidate.id}|{candidate.type_id}|{energy}|{release}|{owner}"
+
+
+def _station_values(engine, station, state):
     machine = station.power_station
     piece = station.sorter.workpiece
     destination = piece.destination if piece else None
@@ -44,6 +69,7 @@ def _station_values(station, state):
         "ProductionPaused": machine.paused,
         "ProcessingID": machine.current.id if machine.current else "",
         "RemainingMinutes": float(machine.remaining_minutes),
+        "NextTask": _next_task(engine, station.config),
     }
 
 
@@ -100,7 +126,7 @@ class OpcUaServer:
             folder = await root.add_object(ua.NodeId(prefix, ns), ua.QualifiedName(name, ns))
             following = engine.stations[index + 1] if not station.is_last else None
             state = station.sensors(following, engine.time)
-            await self._add_variables(folder, prefix, _station_values(station, state))
+            await self._add_variables(folder, prefix, _station_values(engine, station, state))
             await self._add_variables(folder, prefix, OUTPUTS, writable=True)
         self._stations = engine.stations
         async with server:
@@ -128,7 +154,8 @@ class OpcUaServer:
         for index, station in enumerate(engine.stations):
             following = engine.stations[index + 1] if not station.is_last else None
             state = station.sensors(following, engine.time)
-            await self._publish(f"Conveyor.Station{state.station_id}", _station_values(station, state))
+            await self._publish(f"Conveyor.Station{state.station_id}",
+                                _station_values(engine, station, state))
 
     async def exchange(self, engine, paused):
         """Synchronize both directions for callers stepping the engine directly."""
