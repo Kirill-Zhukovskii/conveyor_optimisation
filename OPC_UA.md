@@ -9,7 +9,7 @@ acts as the client. No separate Python server process is needed.
 | Endpoint | `opc.tcp://127.0.0.1:4840/conveyor/` |
 | Connection | Anonymous, security policy None, no encryption |
 | Namespace URI | `urn:conveyor-optimisation:simulator` |
-| Browse path | Objects → Conveyor → Station1 through Station5 |
+| Browse path | Objects → Conveyor → Backlog and Station1 through Station5 |
 | Example string identifier | `Conveyor.Station1.SensorActive` |
 
 Resolve the namespace URI on connection. The console also prints the namespace
@@ -89,7 +89,7 @@ controller chooses a direction.
 
 ## Node reference
 
-[Full I/O list with all 111 NodeIds](OPC_UA_IO.csv) for the five-station
+[Full I/O list with all 112 NodeIds](OPC_UA_IO.csv) for the five-station
 configuration. Each row gives the signal, NodeId, OPC UA type, client access
 and meaning. The CSV uses namespace index `2`. Resolve the namespace URI on
 connection and replace `ns=2` if your server reports a different index.
@@ -100,8 +100,9 @@ values the controller reads. **Outputs** are commands it writes.
 | Scope | Controller inputs | Controller outputs | Example NodeId |
 |---|---:|---:|---|
 | Line | 6 | 0 | `ns=2;s=Conveyor.Paused` |
+| Backlog | 0 | 1 | `ns=2;s=Conveyor.Backlog.Reassignment` |
 | Each station | 19 | 2 | `ns=2;s=Conveyor.Station1.SensorActive` |
-| Total for five stations | 101 | 10 | |
+| Total for five stations | 101 | 11 | |
 
 ### Station outputs
 
@@ -111,6 +112,33 @@ Replace `Station1` with `Station2` through `Station5` for the other sorters.
 |---|---|---|
 | `ns=2;s=Conveyor.Station1.ConveyorMove` | Boolean | Forward to the next belt |
 | `ns=2;s=Conveyor.Station1.PistonPush` | Boolean | Push into the local station |
+
+### Shared backlog output
+
+All stations use one writable String node, `ns=2;s=Conveyor.Backlog.Reassignment`.
+Write `REASSIGN|workpieceID|originStation|targetStation|finishMin` once per decision.
+For example, before minute 16 in the default backlog, write the following string.
+
+```text
+REASSIGN|WP002|1|4|51.4
+```
+
+Station 4 becomes the effective destination. The forecast of 51.4 minutes
+is informational. The original schedule, release time and piece type stay
+unchanged. Check `NextTask` while WP002 is the next eligible piece, then
+`AssignedStationID` when it reaches a sorter. Continue using the two
+Boolean commands to move the piece.
+
+The simulator processes the latest string on the next scan, even when
+paused. Send one command at a time to avoid overwriting a pending command.
+The simulator clears the node after reading a valid or invalid command.
+An empty node means the command was consumed. Confirm the outcome through
+the workpiece data. Reset discards pending commands and restores the backlog.
+
+The origin station in the message must either own the piece or be eligible for
+an unassigned piece. The target must be a different configured station of
+the same type. The piece must still be in the backlog with a release time
+strictly in the future. Invalid or late commands leave the assignment unchanged.
 
 ### Station inputs
 
@@ -169,7 +197,7 @@ Each station receives one controller from the engine. A controller implements
 `RoutingController` computes it in Python. `OpcUaController` reads the current
 output levels supplied by `opcua_server.py`. The network server runs only in external mode.
 
-External control covers the existing sorter outputs. The simulator retains
+External control covers the sorter outputs and destination overrides. The simulator retains
 feeding, belt travel, FIFO buffers, automatic production, fault injection,
 the optional OT layer, and the display. Switch **OT level** off to test an
 external controller without simulated agent reassignments. Reset creates

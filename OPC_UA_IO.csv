@@ -5,6 +5,7 @@ Line,Input,Finished,ns=2;s=Conveyor.Finished,Boolean,Read,All workpieces complet
 Line,Input,CompletedCount,ns=2;s=Conveyor.CompletedCount,Int32,Read,Number of completed workpieces
 Line,Input,RoutingMode,ns=2;s=Conveyor.RoutingMode,String,Read,Routing mode (baseline or optimized)
 Line,Input,OTEnabled,ns=2;s=Conveyor.OTEnabled,Boolean,Read,OT agents enabled
+Backlog,Output,Reassignment,ns=2;s=Conveyor.Backlog.Reassignment,String,Read/Write,Override a future destination once with REASSIGN|workpieceID|originStation|targetStation|finishMin
 Station1,Input,StationID,ns=2;s=Conveyor.Station1.StationID,Int32,Read,Station number
 Station1,Input,TimeMinutes,ns=2;s=Conveyor.Station1.TimeMinutes,Double,Read,Elapsed simulation time in minutes
 Station1,Input,SystemType,ns=2;s=Conveyor.Station1.SystemType,Int32,Read,Workpiece type accepted by this station

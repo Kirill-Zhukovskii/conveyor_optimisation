@@ -22,7 +22,9 @@ from conveyor_opt.domain.routing_mode import RoutingMode
 from conveyor_opt.domain.sensor_state import SensorState
 from conveyor_opt.domain.station_config import StationConfig
 from conveyor_opt.domain.workpiece import Workpiece
-from conveyor_opt.opcua_server import DEFAULT_ENDPOINT, NAMESPACE, OpcUaServer, _next_task
+from conveyor_opt.opcua_server import (
+    DEFAULT_ENDPOINT, NAMESPACE, OpcUaServer, _apply_reassignment, _next_task,
+)
 from conveyor_opt.visualisation.pygame_app import PygameApp
 from conveyor_opt.visualisation.renderer import ConveyorLineRenderer
 from conveyor_opt.visualisation.start_menu import StartMenu
@@ -134,12 +136,34 @@ class ControllerTests(unittest.TestCase):
                              controller_factory=OpcUaController)
         self.assertEqual(_next_task(engine, stations[0]), "First|1|75.5|16.25|1")
         self.assertEqual(_next_task(engine, stations[1]), "NONE")
-        engine.backlog.workpieces[2].ot_station_id = 2
+        _apply_reassignment(engine, "REASSIGN|First|1|2|50")
+        self.assertEqual(engine.backlog.workpieces[2].assigned_station_id, 1)
         self.assertEqual(_next_task(engine, stations[0]), "Second|1|100|16.25|1")
         self.assertEqual(_next_task(engine, stations[1]), "First|1|75.5|16.25|2")
         engine.step(16.25)  # The head blocks feeding, but the scheduled releases have passed.
         self.assertEqual(_next_task(engine, stations[0]), "Later|1|100|25|1")
         self.assertEqual(_next_task(engine, stations[1]), "NONE")
+
+    def test_reassignment_rejects_invalid_or_stale_decisions(self):
+        stations = [StationConfig(1, 100), StationConfig(2, 300),
+                    StationConfig(3, 200, system_type=2)]
+        engine = create_line([Workpiece("WP", 1, 100, 16, assigned_station_id=1)],
+                             stations, routing_mode=RoutingMode.OPTIMIZED,
+                             controller_factory=OpcUaController)
+        piece = engine.backlog.peek()
+        for invalid in ("bad", "REASSIGN|WP|1|2", "REASSIGN|WP|1|2|nan",
+                        "REASSIGN|missing|1|2|51", "REASSIGN|WP|2|1|51",
+                        "REASSIGN|WP|1|3|51", "REASSIGN|WP|1|99|51", "REASSIGN|WP|99|2|51"):
+            _apply_reassignment(engine, invalid)
+        self.assertIsNone(piece.ot_station_id)
+        self.assertFalse(engine.events.events)
+        _apply_reassignment(engine, "REASSIGN|WP|1|2|51")
+        _apply_reassignment(engine, "REASSIGN|WP|1|2|51")
+        self.assertEqual(len(engine.events.events), 1)
+        self.assertEqual((piece.destination, piece.assigned_station_id, piece.type_id), (2, 1, 1))
+        engine.time = 16  # A blocked feeder can still have this piece in its backlog.
+        _apply_reassignment(engine, "REASSIGN|WP|2|1|89")
+        self.assertEqual(piece.destination, 2)
 
     def test_opcua_next_task_and_node_list(self):
         asyncio.run(self.next_task_and_node_list())
@@ -183,15 +207,33 @@ class ControllerTests(unittest.TestCase):
                 self.assertEqual(await node(1, "WorkpieceID").read_value(), "")
                 self.assertEqual(await node(1, "ProcessingID").read_value(), "WP001")
                 self.assertEqual(await node(4, "NextTask").read_value(), "WP002|1|100|16|-1")
-                engine.backlog.peek().ot_station_id = 4
-                await server.publish_inputs(engine, True)
+                self.assertEqual([key for key in ids if key.endswith(".Reassignment")],
+                                 ["Conveyor.Backlog.Reassignment"])
+                backlog = client.get_node(ua.NodeId("Conveyor.Backlog", ns))
+                command = await backlog.get_child([f"{ns}:Reassignment"])
+                self.assertEqual(await command.read_value(), "")
+                await command.write_value("REASSIGN|WP002|1|4|51.4")
+                await server.exchange(engine, True)
+                self.assertEqual(await command.read_value(), "")
                 self.assertEqual(await node(1, "NextTask").read_value(), "NONE")
                 self.assertEqual(await node(4, "NextTask").read_value(), "WP002|1|100|16|4")
+                await command.write_value("REASSIGN|WP002|4|2|66.2")
+                await server.exchange(engine, True)
+                self.assertEqual(await node(2, "NextTask").read_value(), "WP002|1|100|16|2")
                 engine.step(9)
                 await server.publish_inputs(engine, False)
-                self.assertEqual(await node(4, "NextTask").read_value(), "NONE")
+                self.assertEqual(await node(2, "NextTask").read_value(), "NONE")
+                await command.write_value("REASSIGN|WP002|2|4|51.4")
+                await server.exchange(engine, False)
+                engine.step(5)
+                await server.publish_inputs(engine, False)
+                self.assertEqual(await node(1, "WorkpieceID").read_value(), "WP002")
+                self.assertEqual(await node(1, "AssignedStationID").read_value(), 2)
+                self.assertFalse(await node(1, "TransferBusy").read_value())
+                await command.write_value("REASSIGN|WP001|1|4|51.4")
                 engine.reset()
                 await server.exchange(engine, True)
+                self.assertEqual(await command.read_value(), "")
                 self.assertEqual(await node(4, "NextTask").read_value(), "WP001|1|100|1|-1")
 
     def test_real_opcua_client_drives_two_sorters(self):

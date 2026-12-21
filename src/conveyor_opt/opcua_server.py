@@ -1,4 +1,5 @@
 """OPC UA transport for the simulator. The event loop also runs the GUI."""
+from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from math import isfinite
 
@@ -24,9 +25,8 @@ def _line_values(engine, paused):
     }
 
 
-def _next_task(engine, config: StationConfig) -> str:
-    """Encode the earliest future backlog task accepted by Agent_1.NextTask."""
-    candidate: Workpiece | None = None
+def _eligible_tasks(engine, config: StationConfig) -> Iterator[Workpiece]:
+    """Apply the same ownership and release rules to reads and overrides."""
     for piece in engine.backlog.workpieces:
         if (piece.type_id != config.system_type
                 or piece.destination not in (None, config.station_id)
@@ -34,9 +34,12 @@ def _next_task(engine, config: StationConfig) -> str:
                 or not isfinite(piece.release_time) or not isfinite(piece.energy_wh)
                 or not piece.id.strip() or len(piece.id) > 32 or "|" in piece.id):
             continue
-        # Preserve FIFO order when two release times are equal.
-        if candidate is None or piece.release_time < candidate.release_time:
-            candidate = piece
+        yield piece
+
+
+def _next_task(engine, config: StationConfig) -> str:
+    """Encode the earliest future backlog task accepted by Agent_1.NextTask."""
+    candidate = min(_eligible_tasks(engine, config), key=lambda p: p.release_time, default=None)
     if candidate is None:
         # An empty string would make the EAE agent use its embedded plan.
         return "NONE"
@@ -44,6 +47,29 @@ def _next_task(engine, config: StationConfig) -> str:
     energy = str(candidate.energy_wh).removesuffix(".0")
     release = str(candidate.release_time).removesuffix(".0")
     return f"{candidate.id}|{candidate.type_id}|{energy}|{release}|{owner}"
+
+
+def _apply_reassignment(engine, message: str) -> None:
+    """Consume one Agent_1 decision, preserving the original IT assignment."""
+    fields = message.split("|", 5)
+    if len(fields) != 5 or fields[0] != "REASSIGN":
+        return
+    _, piece_id, source_id, target_id, forecast = fields
+    try:
+        finish = float(forecast)
+    except ValueError:
+        return
+    if not isfinite(finish) or finish < 0:
+        return
+    stations = {str(s.config.station_id): s.config for s in engine.stations}
+    source, target = stations.get(source_id), stations.get(target_id)
+    if source is None or target is None or source_id == target_id or target.system_type != source.system_type:
+        return
+    for piece in _eligible_tasks(engine, source):
+        if piece.id == piece_id:
+            piece.ot_station_id = target.station_id
+            engine.events.record(engine.time, "ot_assignment", piece.id, target.station_id)
+            return
 
 
 def _station_values(engine, station, state):
@@ -118,6 +144,9 @@ class OpcUaServer:
         root = await server.nodes.objects.add_object(
             ua.NodeId("Conveyor", ns), ua.QualifiedName("Conveyor", ns))
         await self._add_variables(root, "Conveyor", _line_values(engine, paused))
+        backlog = await root.add_object(
+            ua.NodeId("Conveyor.Backlog", ns), ua.QualifiedName("Backlog", ns))
+        await self._add_variables(backlog, "Conveyor.Backlog", {"Reassignment": ""}, writable=True)
         for index, station in enumerate(engine.stations):
             if not isinstance(station.controller, OpcUaController):
                 raise ValueError("OPC UA mode requires external station controllers")
@@ -133,14 +162,20 @@ class OpcUaServer:
             yield self
 
     async def read_outputs(self, engine):
-        """Sample the two actuator levels before advancing the plant."""
+        """Consume the shared backlog command once and sample each sorter's outputs."""
         # Reset rebuilds the stations but keeps the OPC UA address space alive.
         reset = engine.stations is not self._stations
+        command = self.nodes["Conveyor.Backlog.Reassignment"]
+        message = await command.read_value()
+        if message != "":
+            if not reset and isinstance(message, str):
+                _apply_reassignment(engine, message)
+            await command.write_value("")
         for station in engine.stations:
             prefix = f"Conveyor.Station{station.config.station_id}."
             if reset:
-                for name in OUTPUTS:
-                    await self.nodes[prefix + name].write_value(False)
+                for name, initial in OUTPUTS.items():
+                    await self.nodes[prefix + name].write_value(initial)
             else:
                 station.controller.outputs = ActuatorCommand(
                     conveyor_move=await self.nodes[prefix + "ConveyorMove"].read_value(),

@@ -40,6 +40,8 @@ Press **Esc** during a run to return to the menu. Closing the window exits.
   Python hosts the server at `opc.tcp://127.0.0.1:4840/conveyor/`.
   The external controller drives each sorter through two Boolean outputs,
   `ConveyorMove` and `PistonPush`. Clear them to hold the next workpiece.
+  All stations share one writable string, `Conveyor.Backlog.Reassignment`,
+  to change a future workpiece's destination before release.
   Read the [OPC UA connection guide](OPC_UA.md) for node names, types and a test.
 
 To skip the menu, pass `--controller builtin` or `--controller opcua`.
