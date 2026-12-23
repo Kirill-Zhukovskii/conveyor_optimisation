@@ -78,26 +78,49 @@ The current elapsed time is available to controllers as
 `Conveyor.Station<N>.TimeMinutes`. Exiting a run writes the power readings
 to `power_log.csv`.
 
-### How bids work
+## How IT and OT work together
 
-The simulation models agents in Python. No external runtime is needed.
-Each workpiece can trigger one review when its accumulated pause reaches
-`ot_tolerance_percent` of its processing time. A review leaves the workpiece
-in production and all queued work in place. Once the first sorter begins a
-transfer, that workpiece's route is locked.
+**IT plans the day.** The [CP-SAT optimizer](CP_SAT_MODEL.md) chooses when
+to release each workpiece and which compatible station should process it.
+It uses electricity prices, station capacity and deadlines to reduce cost.
+The simulator loads this plan from `optimized_backlog.csv`.
 
-In baseline mode, agents bid on the next compatible unassigned piece.
-With an IT plan, they bid on the next eligible piece destined for the
-delayed station. A bidder must be compatible, running or idle, and have
-buffer space. Its estimate includes release time, nominal travel, current
-work, queued work and earlier assigned arrivals. A station starts the next
-piece as soon as it arrives and the machine is free, even after reassignment.
-Future blockages can change actual completion times.
+**OT responds to delays on the line.** If a station falls behind, its agent
+can redirect the next eligible workpiece to another station. Work already
+in production or in a buffer stays in place. The routing controller follows
+the new destination. The workpiece keeps its type, energy requirement and
+release time, and the original IT schedule stays intact.
 
-The shortest estimated time wins, with lower station ID breaking ties.
-Without an eligible piece or an available bidder, the existing route stays
-in effect. OT overrides are separate from IT assignments. Switching OT off
-stops new negotiations and preserves completed decisions until reset.
+Both OT implementations can also run with `backlog.csv`. In that case the
+agent looks for a compatible unassigned piece. With an IT schedule, it looks
+for a piece assigned to the delayed station.
+
+### Built-in Python OT and EAE OT
+
+| | Built-in Python | EcoStruxure Automation Expert (EAE) |
+|---|---|---|
+| Setup | Select **Built-in Python** and check **OT level**. | Select **External OPC UA**, uncheck **OT level** and run the EAE application and HMI. |
+| Delay detection | The simulator knows when a machine is paused and counts the lost processing time. | The agent records the expected finish for each new workpiece. It detects a delay when the current time plus remaining time exceeds that finish by the configured tolerance. |
+| Eligible work | A piece can still change destination until the first sorter starts its transfer. | Only a piece still in the backlog before its release time can change destination. |
+| Communication | Python calculates all proposals directly from the simulated line and pauses for review. | A shared bus contacts one peer at a time and returns each reply to the requesting agent. The line can keep running. |
+| Decision | Python assigns the piece to the available peer with the earliest predicted finish. | The agent waits for all four replies, including refusals. It keeps the plan if a reply is missing at the deadline or no peer can finish sooner than the local station. |
+| Reassignment | Python changes the destination in simulation memory. | EAE writes the new destination through the shared `Conveyor.Backlog.Reassignment` OPC UA node. |
+
+The **OT level** checkbox controls only the Python agents. Leave it off
+when EAE is in charge so the two implementations cannot reassign the same piece.
+
+In EAE, each station has a resource agent alongside its routing controller.
+The agent's **C# functions** interpret measurements and calculate finish
+times. Its **IEC 61499 execution control chart (ECC)** sequences observation,
+requests, replies and decisions. Every agent can request assistance or
+respond to another station. The routing controller operates the conveyor
+and piston through OPC UA.
+
+For example, if Station 2 falls behind on WP006, it continues processing
+WP006. If Station 4 offers the earliest finish for the next eligible piece,
+WP013, and improves on Station 2's forecast, the agent redirects WP013
+before release. See the [EAE walkthrough](iec61499/ot/README.md#station-2-example)
+for the measurements and replies.
 
 ## Run with an IT schedule
 
@@ -116,8 +139,8 @@ cheaper tariff, the optimizer must adjust releases or assignments.
 `production_start` and `production_finish` are forecasts for comparison.
 The simulator can also load a schedule without those two columns.
 See [the CP-SAT model](CP_SAT_MODEL.md) for the formulation. A separate
-`--schedule-file` is also supported. Uncheck **OT level** to execute the
-IT schedule without agent intervention.
+`--schedule-file` is also supported. To run the IT schedule without agent
+intervention, use **Built-in Python** with **OT level** unchecked.
 
 ## Configuration and prices
 
